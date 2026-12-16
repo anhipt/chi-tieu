@@ -1,0 +1,183 @@
+// Chạy: node tests/parse.test.mjs
+import { parseQuick, parseReceipt, parseAgribankSms, moneyFrom, formatShort } from '../js/parse.js';
+import { toLunar } from '../js/lunar.js';
+
+let fail = 0, pass = 0;
+const eq = (name, got, want) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  ok ? pass++ : fail++;
+  if (!ok) console.log('✗', name, '\n   got ', JSON.stringify(got), '\n   want', JSON.stringify(want));
+};
+const NOW = '2026-12-16T10:30:00';
+
+// --- Âm lịch (đối chiếu ảnh mẫu: 15/12/2026 = 7/11, 9/12/2026 = 1/11) ---
+eq('lunar 15/12/2026', [toLunar(15, 12, 2026).day, toLunar(15, 12, 2026).month], [7, 11]);
+eq('lunar 9/12/2026', [toLunar(9, 12, 2026).day, toLunar(9, 12, 2026).month], [1, 11]);
+eq('lunar 30/11/2026', [toLunar(30, 11, 2026).day, toLunar(30, 11, 2026).month], [22, 10]);
+eq('tet 2027 = 6/2/2027', [toLunar(6, 2, 2027).day, toLunar(6, 2, 2027).month], [1, 1]);
+eq('tet 2026 = 17/2/2026', [toLunar(17, 2, 2026).day, toLunar(17, 2, 2026).month], [1, 1]);
+
+// --- Số tiền ---
+const q = (s) => parseQuick(s, { now: NOW });
+eq('50 ăn trưa', [q('50 ăn trưa').amount, q('50 ăn trưa').note, q('50 ăn trưa').categoryId], [50000, 'Ăn trưa', 'an-uong']);
+eq('50k cafe', [q('50k cafe').amount, q('50k cafe').categoryId], [50000, 'an-uong']);
+eq('1tr2 tiền nhà', [q('1tr2 tiền nhà').amount, q('1tr2 tiền nhà').categoryId], [1200000, 'nha-o']);
+eq('1,5tr', q('1,5tr mua giày').amount, 1500000);
+eq('1.5 triệu', q('đổ xăng 1.5 triệu').amount, 1500000);
+eq('2 triệu', q('2 triệu gửi mẹ').amount, 2000000);
+eq('1tr250', q('1tr250 học phí').amount, 1250000);
+eq('120.000', q('120.000 đi chợ').amount, 120000);
+eq('35000 trà sữa', [q('35000 trà sữa').amount, q('35000 trà sữa').categoryId], [35000, 'an-uong']);
+eq('200 nghìn', q('xăng 200 nghìn').amount, 200000);
+eq('ăn 2 tô phở 60k', [q('ăn 2 tô phở 60k').amount, q('ăn 2 tô phở 60k').note], [60000, 'Ăn 2 tô phở']);
+eq('+5tr lương', [q('+5tr lương').amount, q('+5tr lương').type, q('+5tr lương').categoryId], [5000000, 'income', 'luong']);
+eq('lương 15tr', [q('lương 15tr').type, q('lương 15tr').categoryId], ['income', 'luong']);
+eq('hôm qua', q('hôm qua 30 cà phê').date.slice(0, 10), '2026-12-15');
+eq('ngày 3/12', [q('3/12 80k grab').date.slice(0, 10), q('3/12 80k grab').amount, q('3/12 80k grab').categoryId], ['2026-12-03', 80000, 'di-lai']);
+eq('50 đi chợ (đ không phải đơn vị)', [q('50 đi chợ').amount, q('50 đi chợ').categoryId], [50000, 'di-cho']);
+eq('300 tiền điện', q('300 tiền điện').categoryId, 'hoa-don');
+eq('moneyFrom 1tr', moneyFrom('1', 'tr', ''), 1000000);
+eq('formatShort', [formatShort(863000), formatShort(1130000), formatShort(25180000), formatShort(5000000)], ['863k', '1,13tr', '25,18tr', '5tr']);
+
+// --- Biên lai Agribank (chữ đọc từ ảnh, nhãn và giá trị xen kẽ) ---
+const agri1 = `14:26
+Agribank E-Mobile Banking
+Giao dịch thành công
+-500,000 VND
+Ngày giao dịch
+16/12/2026 14:25:41
+Tài khoản nguồn
+5300205123456
+Tên người hưởng
+NGUYEN VAN BINH
+Tài khoản hưởng
+0071000123456
+Ngân hàng hưởng
+Vietcombank
+Nội dung
+LE DIEP AN chuyen tien
+Phí giao dịch
+0 VND
+Mã giao dịch
+FT26350123456789`;
+const a1 = parseReceipt(agri1, { now: NOW });
+eq('agri1', [a1.amount, a1.type, a1.wallet, a1.party, a1.partyAccount, a1.partyBank, a1.content, a1.date, a1.txRef, a1.categoryId],
+  [500000, 'expense', 'agribank', 'NGUYEN VAN BINH', '0071000123456', 'Vietcombank', 'LE DIEP AN chuyen tien', '2026-12-16T14:25', 'FT26350123456789', null]);
+
+// --- Agribank Plus, nhãn và giá trị cùng dòng, OCR rớt dấu ---
+const agri2 = `Chuyen tien thanh cong
+So tien: 1.250.000 VND
+Nguoi nhan: CONG TY CP TM BACH HOA XANH
+So tai khoan: 9021234567
+Ngan hang: VPBank
+Noi dung chuyen tien: HP7U12
+Thoi gian giao dich: 15/12/2026 17:35:02
+So tham chieu: 2026121500012345
+Agribank`;
+const a2 = parseReceipt(agri2, { now: NOW });
+eq('agri2', [a2.amount, a2.wallet, a2.party, a2.partyBank, a2.content, a2.date, a2.categoryId],
+  [1250000, 'agribank', 'CONG TY CP TM BACH HOA XANH', 'VPBank', 'HP7U12', '2026-12-15T17:35', 'di-cho']);
+
+// --- OCR đọc theo cột: hết nhãn rồi mới tới giá trị ---
+const agri3 = `Agribank
+Chuyển tiền thành công
+Số tiền
+Người hưởng
+Số tài khoản
+Ngân hàng
+Nội dung
+Thời gian
+200,000 VND
+TRAN THI MAI
+1903456789012
+Techcombank
+tra tien an
+16/12/2026 09:12`;
+const a3 = parseReceipt(agri3, { now: NOW });
+eq('agri3 columns', [a3.amount, a3.party, a3.partyAccount, a3.partyBank, a3.content, a3.date],
+  [200000, 'TRAN THI MAI', '1903456789012', 'Techcombank', 'tra tien an', '2026-12-16T09:12']);
+
+// --- MoMo chuyển tiền cho người khác ---
+const momo1 = `9:41
+Chuyển tiền thành công
+-50.000đ
+Người nhận
+NGUYEN THI HOA
+Số điện thoại
+090****321
+Thời gian
+09:40 - 16/12/2026
+Mã giao dịch
+41234567890
+Tài khoản/thẻ nguồn
+Ví MoMo
+Tổng phí
+Miễn phí
+Lời nhắn
+tien ca phe
+Chia sẻ biên nhận`;
+const m1 = parseReceipt(momo1, { now: NOW });
+eq('momo1', [m1.amount, m1.type, m1.wallet, m1.party, m1.partyAccount, m1.content, m1.date, m1.txRef, m1.categoryId],
+  [50000, 'expense', 'momo', 'NGUYEN THI HOA', '090****321', 'tien ca phe', '2026-12-16T09:40', '41234567890', 'an-uong']);
+
+// --- MoMo thanh toán hoá đơn ---
+const momo2 = `Thanh toán thành công
+385.600đ
+Dịch vụ
+Thanh toán hóa đơn điện
+Nhà cung cấp
+EVN Miền Nam
+Mã khách hàng
+PB0123456789
+Thời gian
+08:05 - 12/12/2026
+Mã giao dịch
+40987654321
+Nguồn tiền
+Ví MoMo`;
+const m2 = parseReceipt(momo2, { now: NOW });
+eq('momo2', [m2.amount, m2.wallet, m2.party, m2.date, m2.categoryId],
+  [385600, 'momo', 'EVN Miền Nam', '2026-12-12T08:05', 'hoa-don']);
+
+// --- MoMo chuyển sang tài khoản Agribank: ví nguồn vẫn là MoMo ---
+const momo3 = `Chuyển tiền thành công
+-300.000đ
+Tên người nhận
+LE VAN TUAN
+Ngân hàng nhận
+Agribank
+Số tài khoản
+5300205999999
+Thời gian
+21:15 - 14/12/2026
+Tài khoản/thẻ nguồn
+Ví MoMo
+Mã giao dịch
+41111111111`;
+const m3 = parseReceipt(momo3, { now: NOW });
+eq('momo3 wallet', [m3.amount, m3.wallet, m3.party, m3.partyBank], [300000, 'momo', 'LE VAN TUAN', 'Agribank']);
+
+// --- Nhận tiền ---
+const momo4 = `Nhận tiền thành công
++2.000.000đ
+Người chuyển
+PHAM QUOC DUNG
+Thời gian
+10:01 - 16/12/2026
+Lời nhắn
+tra tien hom truoc
+Ví MoMo`;
+const m4 = parseReceipt(momo4, { now: NOW });
+eq('momo4 income', [m4.amount, m4.type, m4.party, m4.wallet], [2000000, 'income', 'PHAM QUOC DUNG', 'momo']);
+
+// --- Luật đã học: lần sau người nhận này tự vào danh mục ---
+const m5 = parseReceipt(momo1, { now: NOW, rules: { 'nguyen thi hoa': 'gia-dinh' } });
+eq('learned rule', m5.categoryId, 'gia-dinh');
+
+const ocrAgri = parseReceipt('14:26 5G 80%\nAgribank E-Mobile Banking\nGiao dịch thành công\n-500,000 VND\nNgày giao dịch 16/12/2026 14:25:41\nTên người hưởng NGUYEN VAN BINH\nSố tiền:200.000đ', { now: NOW });
+eq('same-line time', [ocrAgri.date, ocrAgri.party], ['2026-12-16T14:25', 'NGUYEN VAN BINH']);
+const sms = parseAgribankSms('Agribank: 16/12/2026 14:25 Tai khoan 5300205123456: -500,000VND. SD: 1,234,567VND. ND: tien dien thang 12', { now: NOW });
+eq('sms', [sms.amount, sms.type, sms.date, sms.categoryId], [500000, 'expense', '2026-12-16T14:25', 'hoa-don']);
+
+console.log(`\n${pass} đạt, ${fail} lỗi`);
+process.exit(fail ? 1 : 0);
