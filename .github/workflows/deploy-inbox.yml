@@ -2,7 +2,7 @@ name: deploy-inbox
 on:
   push:
     branches: [main]
-    paths: ['worker/**', 'js/parse.js', 'js/categories.js', '.github/workflows/deploy-inbox.yml']
+    paths: ['worker/**', '.github/workflows/deploy-inbox.yml']
   workflow_dispatch:
 permissions:
   contents: write

@@ -1,0 +1,7 @@
+{
+  "name": "chi-tieu-inbox",
+  "private": true,
+  "description": "Hộp thư Siri cho app Chi Tiêu",
+  "scripts": { "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4" }
+}

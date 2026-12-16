@@ -1,7 +1,8 @@
 // Hộp thư cho app Chi Tiêu: Siri / phím tắt gửi câu vào đây, app kéo về khi mở.
 // Chạy trên Cloudflare Workers gói Free, dữ liệu trong 1 Durable Object (SQLite).
 import { DurableObject } from 'cloudflare:workers';
-import { parseQuick, formatVND } from '../../js/parse.js';
+// parse.js và categories.js là bản chép từ js/ của app (test kiểm tra 2 bản giống nhau)
+import { parseQuick, formatVND } from './parse.js';
 
 export class Inbox extends DurableObject {
   constructor(ctx, env) {

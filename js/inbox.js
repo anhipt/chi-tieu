@@ -2,12 +2,25 @@
 import { getMeta, setMeta } from './db.js';
 
 let cfgP = null;
+const URL_RE = /^(https:\/\/[a-z0-9.-]+\.workers\.dev|http:\/\/localhost:\d+)$/;
+export function normalizeUrl(u) {
+  const m = String(u || '').trim().match(/^(https?:\/\/[^/\s]+)/i);
+  const o = m ? m[1].toLowerCase() : '';
+  return URL_RE.test(o) ? o : null;
+}
+export async function setInboxUrl(u) {
+  const url = normalizeUrl(u);
+  if (!url) throw new Error('Địa chỉ phải có dạng https://...workers.dev');
+  await setMeta('inboxUrl', url);
+  cfgP = Promise.resolve(url);
+  return url;
+}
 export function inboxUrl() {
   if (!cfgP) {
-    cfgP = fetch('inbox.json', { cache: 'no-store' })
+    cfgP = getMeta('inboxUrl', null).then((saved) => saved || fetch('inbox.json', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => (j && /^(https:\/\/[a-z0-9.-]+\.workers\.dev|http:\/\/localhost:\d+)$/.test(j.url) ? j.url : null))
-      .catch(() => null);
+      .then((j) => (j ? normalizeUrl(j.url) : null))
+      .catch(() => null));
   }
   return cfgP;
 }

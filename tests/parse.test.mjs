@@ -184,5 +184,11 @@ eq('dictation 120.000 đồng', q('120.000 đồng đi chợ').amount, 120000);
 const sms = parseAgribankSms('Agribank: 16/12/2026 14:25 Tai khoan 5300205123456: -500,000VND. SD: 1,234,567VND. ND: tien dien thang 12', { now: NOW });
 eq('sms', [sms.amount, sms.type, sms.date, sms.categoryId], [500000, 'expense', '2026-12-16T14:25', 'hoa-don']);
 
+import { readFileSync } from 'node:fs';
+const here = (f) => new URL(f, import.meta.url);
+for (const f of ['parse.js', 'categories.js']) {
+  eq('worker copy ' + f, readFileSync(here('../worker/src/' + f), 'utf8') === readFileSync(here('../js/' + f), 'utf8'), true);
+}
+
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

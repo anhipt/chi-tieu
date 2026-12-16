@@ -2,7 +2,7 @@ import { db, getMeta, setMeta, uid, exportAll, importAll, wipeAll, requestPersis
 import { DEFAULT_CATEGORIES, DEFAULT_WALLETS } from './categories.js';
 import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, pad } from './parse.js';
 import { toLunar } from './lunar.js';
-import { pull as inboxPull, status as inboxStatus, connect as inboxConnect } from './inbox.js';
+import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl } from './inbox.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -790,7 +790,17 @@ async function renderSiriCard() {
   const box = $('#siri-card'); if (!box) return;
   const st = await inboxStatus();
   if (!$('#siri-card')) return;
-  if (!st.url) { box.innerHTML = '<div class="row"><div class="r-main"><div class="r-title">Chưa bật</div><div class="r-sub">Hộp thư Siri chưa được đưa lên Cloudflare</div></div></div>'; return; }
+  if (!st.url) {
+    box.innerHTML = `<button class="row" id="siri-url"><div class="r-main"><div class="r-title">Dán địa chỉ hộp thư</div><div class="r-sub">Địa chỉ dạng https://chi-tieu-inbox….workers.dev</div></div><span class="chev">›</span></button>`;
+    $('#siri-url').onclick = async () => {
+      let v = '';
+      try { v = await navigator.clipboard.readText(); } catch (e) { /* iOS có thể chặn */ }
+      if (!/workers\.dev/.test(v || '')) v = window.prompt('Dán địa chỉ hộp thư Cloudflare:') || '';
+      if (!v.trim()) return;
+      try { await setInboxUrl(v); toast('Đã lưu địa chỉ'); renderSiriCard(); } catch (e) { toast(e.message); }
+    };
+    return;
+  }
   if (!st.key) {
     box.innerHTML = `<button class="row" id="siri-connect"><div class="r-main"><div class="r-title">Kết nối Siri</div><div class="r-sub">${st.claimed ? 'Hộp thư đã có mã, cần dán mã cũ' : 'Bấm để tạo mã khoá cho máy này'}</div></div><span class="chev">›</span></button>`;
     $('#siri-connect').onclick = async () => {
