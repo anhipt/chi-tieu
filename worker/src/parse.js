@@ -1,5 +1,6 @@
 // Đọc số tiền tiếng Việt, câu ghi nhanh và chữ từ ảnh chuyển khoản (Agribank, MoMo).
 import { DEFAULT_CATEGORIES } from './categories.js';
+import { viNumberWords } from './numwords.js';
 
 export function stripVN(s) {
   return String(s || '')
@@ -97,7 +98,7 @@ const INCOME_HINTS = ['luong', 'thuong', 'nhan tien', 'duoc cho', 'duoc tang', '
 // ---------- Ghi nhanh: "50 ăn trưa", "1tr2 tiền nhà", "+5tr lương" ----------
 export function parseQuick(input, opts = {}) {
   const now = opts.now ? new Date(opts.now) : new Date();
-  let text = String(input || '').trim();
+  let text = viNumberWords(String(input || '').trim()).replace(/[.。]+$/, '').trim();
   if (!text) return null;
   let date = new Date(now);
   const n0 = norm(text);

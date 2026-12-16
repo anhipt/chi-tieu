@@ -3,6 +3,9 @@ main = "src/index.js"
 compatibility_date = "2025-09-01"
 workers_dev = true
 
+[ai]
+binding = "AI"
+
 [[durable_objects.bindings]]
 name = "INBOX"
 class_name = "Inbox"

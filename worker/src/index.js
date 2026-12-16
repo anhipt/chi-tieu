@@ -88,6 +88,25 @@ export default {
       const say = source === 'sms' ? 'ok' : sayFor(t);
       return path === '/siri' ? text(say) : json({ ok: true, ...r, say });
     }
+    if (path === '/stt' && req.method === 'POST') {
+      // Nút micro trong app: nhận âm thanh WAV (base64), trả về chữ tiếng Việt bằng Whisper của Workers AI
+      if (!env.AI) return json({ ok: false, error: 'no_ai' }, 501);
+      const body = await readBody(req);
+      const audio = typeof body.audio === 'string' ? body.audio : '';
+      if (!audio || audio.length > 4_000_000) return json({ ok: false, error: 'bad_audio' }, 400);
+      try {
+        const r = await env.AI.run('@cf/openai/whisper-large-v3-turbo', {
+          audio,
+          language: 'vi',
+          vad_filter: true,
+          condition_on_previous_text: false,
+          initial_prompt: 'Ghi chi tiêu: 50k ăn trưa, 120 nghìn đi chợ, 1 triệu 2 tiền nhà, cộng 15 triệu lương, 35k trà sữa momo.',
+        });
+        return json({ ok: true, text: String((r && r.text) || '').trim() });
+      } catch (e) {
+        return json({ ok: false, error: 'stt_failed', detail: String(e && e.message || e).slice(0, 200) }, 502);
+      }
+    }
     if (path === '/items' && req.method === 'GET') return json({ ok: true, items: await box.list() });
     if (path === '/ack' && req.method === 'POST') {
       const body = await readBody(req);

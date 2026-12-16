@@ -2,12 +2,13 @@ import { db, getMeta, setMeta, uid, exportAll, importAll, wipeAll, requestPersis
 import { DEFAULT_CATEGORIES, DEFAULT_WALLETS } from './categories.js';
 import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, pad } from './parse.js';
 import { toLunar } from './lunar.js';
-import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
+import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl, transcribe, inboxKey } from './inbox.js';
+import { canRecord, startRecording, toWavBase64 } from './voice.js';
 
 // ================= Trạng thái =================
 const S = {
   tab: 'ghi',
-  txs: [], wallets: [], goals: [], cats: [], rules: {},
+  txs: [], wallets: [], goals: [], cats: [], rules: {}, budgets: [],
   calMonth: firstOfMonth(new Date()), calSel: dayKey(new Date()),
   repMonth: firstOfMonth(new Date()),
   comp: { text: '', type: 'expense', typeManual: false, catId: null, catManual: false, walletId: 'tien-mat', date: null },
@@ -42,6 +43,7 @@ async function load() {
   S.cats.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   S.wallets.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   S.rules = await getMeta('rules', {});
+  S.budgets = await getMeta('budgets', []);
   S.lastWallet = await getMeta('lastWallet', 'tien-mat');
   S.comp.walletId = S.lastWallet;
   sortTx();
@@ -162,6 +164,7 @@ function renderGhi(v) {
       <div class="top-actions"><button class="pill-btn accent" id="btn-scan">${SVG.scan}Quét</button><button class="pill-btn" id="btn-paste">${SVG.paste}Dán</button></div></div>
     ${showInstall ? `<button class="banner info" id="b-install"><span>📲</span><span class="grow">Cài app: bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"</span><span id="b-install-x">✕</span></button>` : ''}
     ${review.length ? `<button class="banner" id="b-review"><span>⚠️</span><span class="grow">${review.length} khoản cần xem lại</span><span>›</span></button>` : ''}
+    ${S.budgets.length ? `<div class="section-h"><span>Ngân sách tháng ${new Date().getMonth() + 1}</span><button class="link" id="see-budget">Sửa ›</button></div><div class="card">${S.budgets.map((b) => budgetRow(b, true)).join('')}</div>` : ''}
     <div class="section-h"><span>Hôm nay · <span class="num">${formatVND(sumDay(todayTx), sumDay(todayTx) !== 0)}</span></span><button class="link" id="see-all">Xem tất cả ›</button></div>
     <div class="card">${todayTx.length ? todayTx.map(txRow).join('') : `<div class="empty">Chưa ghi khoản nào hôm nay.<br>Gõ <b>50 ăn trưa</b> ở ô dưới, hoặc bấm <b>Quét</b> để đọc ảnh chuyển khoản.</div>`}</div>
     ${recent.length ? `<div class="section-h"><span>Gần đây</span></div><div class="card">${recent.map(txRow).join('')}</div>` : ''}`;
@@ -169,6 +172,7 @@ function renderGhi(v) {
   $('#btn-scan').onclick = startScan;
   $('#btn-paste').onclick = startPaste;
   $('#see-all').onclick = () => setTab('lich');
+  if (S.budgets.length) { $('#see-budget').onclick = () => setTab('vi'); $$('[data-budget]', v).forEach((b) => (b.onclick = () => openBudgetSheet(S.budgets.find((x) => x.id === b.dataset.budget)))); }
   if (review.length) $('#b-review').onclick = openReview;
   if (showInstall) {
     $('#b-install').onclick = (e) => {
@@ -262,7 +266,7 @@ async function composerSave() {
   S.lastWallet = c.walletId; setMeta('lastWallet', c.walletId);
   Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, date: null, voice: false, type: 'expense' });
   const ct = cat(t.categoryId);
-  toast(`Đã ghi ${formatVND(signed(t), true)}${ct ? ' · ' + ct.name : ''}`);
+  toast(`Đã ghi ${formatVND(signed(t), true)}${budgetNote(t) || (ct ? ' · ' + ct.name : '')}`);
   render();
 }
 
@@ -302,24 +306,44 @@ function pickCategory(type, current, cb) {
 }
 
 // ---------- Giọng nói ----------
-let rec = null;
-function startVoice() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// Thu âm trong app rồi chuyển chữ trên hộp thư Cloudflare (Whisper). Bộ nhận giọng nói của Safari
+// không chạy trong app cài ở màn hình chính, nên không dùng nữa.
+let recSession = null;
+async function startVoice() {
   const input = $('#c-text');
-  if (!SR) { input.focus(); toast('Bấm nút micro trên bàn phím iPhone để nói'); return; }
-  if (rec) { rec.stop(); return; }
-  rec = new SR();
-  rec.lang = 'vi-VN'; rec.interimResults = true; rec.continuous = false;
-  const mic = $('#c-mic'); mic.classList.add('listening');
-  rec.onresult = (e) => {
-    const text = [...e.results].map((r) => r[0].transcript).join(' ');
+  const mic = $('#c-mic');
+  if (recSession) { recSession.stop(); return; }
+  if (!canRecord()) { input.focus(); toast('Máy không cho thu âm, dùng nút micro trên bàn phím'); return; }
+  if (!(await inboxKey())) {
+    toast('Kết nối hộp thư ở Tiện ích để dùng nút micro');
+    setTab('them');
+    return;
+  }
+  let session;
+  try {
+    session = await startRecording({ onLevel: (l) => { mic.style.boxShadow = `0 0 0 ${Math.round(3 + l * 9)}px rgba(255,98,89,.35)`; } });
+  } catch (e) {
+    input.focus();
+    toast(e && e.name === 'NotAllowedError' ? 'Chưa cho phép micro. Vào Cài đặt → Safari → Micro' : 'Không mở được micro');
+    return;
+  }
+  recSession = session;
+  mic.classList.add('listening');
+  input.value = ''; input.placeholder = 'Đang nghe… nói xong tự dừng';
+  const reset = () => { recSession = null; mic.classList.remove('listening', 'busy'); mic.style.boxShadow = ''; input.placeholder = 'VD: gõ "50 ăn trưa"'; };
+  try {
+    const blob = await session.done;
+    mic.classList.remove('listening'); mic.classList.add('busy'); mic.style.boxShadow = '';
+    input.placeholder = 'Đang chuyển thành chữ…';
+    const text = await transcribe(await toWavBase64(blob));
+    reset();
+    if (!text) { toast('Không nghe rõ, nói lại nhé'); return; }
     S.comp.text = text; S.comp.voice = true; input.value = text; updateComposer();
-  };
-  rec.onerror = (e) => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { input.focus(); toast('Chưa có quyền micro. Dùng nút micro trên bàn phím'); }
-  };
-  rec.onend = () => { mic.classList.remove('listening'); rec = null; };
-  try { rec.start(); } catch (e) { mic.classList.remove('listening'); rec = null; input.focus(); toast('Bấm nút micro trên bàn phím iPhone để nói'); }
+    if (!composerParsed().amount) toast('Chưa nghe thấy số tiền, sửa lại trong ô');
+  } catch (e) {
+    reset();
+    toast(e.code === 'silent' ? 'Không nghe thấy tiếng, bấm micro rồi nói to hơn' : e.code === 'unreachable' ? 'Không tới được hộp thư, kiểm tra mạng' : e.code === 'no_ai' ? 'Hộp thư chưa bật chuyển giọng nói' : 'Chuyển giọng nói lỗi: ' + (e.message || e));
+  }
 }
 
 // ================= Nhập từ ảnh / chữ dán =================
@@ -456,7 +480,7 @@ function openTxSheet(t, { isNew = false, confirm = false, dup = null, afterSave 
       let n = 0;
       if (saved.categoryId && (catChanged || confirm) && (saved.party || (!isNew && saved.note))) n = await learnRule(saved);
       api.close();
-      toast(n ? `Đã lưu, xếp luôn ${n} khoản cùng người nhận` : confirm ? `Đã ghi ${formatVND(signed(saved), true)}` : 'Đã lưu');
+      toast((n ? `Đã lưu, xếp luôn ${n} khoản cùng người nhận` : confirm ? `Đã ghi ${formatVND(signed(saved), true)}` : 'Đã lưu') + budgetNote(saved));
       render(); afterSave && afterSave();
     },
   });
@@ -570,11 +594,16 @@ function renderVi(v) {
     <div class="section-h"><span>Ví và tài khoản</span></div>
     <div class="card">${S.wallets.map((w) => `<button class="row" data-w="${w.id}"><div class="tx-ic" style="background:${w.color}33">${w.icon}</div><div class="r-main"><div class="r-title">${esc(w.name)}</div><div class="r-sub ${w.balanceSet ? '' : 'warn'}">${w.balanceSet ? `${S.txs.filter((t) => t.walletId === w.id).length} khoản đã ghi` : 'Chưa nhập số dư, bấm để nhập'}</div></div><div class="r-val num ${walletBalance(w) < 0 ? 'neg' : ''}">${formatVND(walletBalance(w))}</div><span class="chev">›</span></button>`).join('')}
       <button class="row add" id="w-add">+ Thêm ví / tài khoản</button></div>
+    <div class="section-h"><span>Ngân sách tháng ${new Date().getMonth() + 1}</span>${S.budgets.length ? `<span class="num">${formatVND(S.budgets.reduce((a, b) => a + b.limit, 0))}</span>` : ''}</div>
+    <div class="card">${S.budgets.map((b) => budgetRow(b)).join('')}
+      <button class="row add" id="b-add">+ Thêm ngân sách</button></div>
     <div class="section-h"><span>Tiết kiệm</span><span class="num">${formatVND(savings)}</span></div>
     <div class="card">${S.goals.map((g) => { const pct = g.target ? Math.min(100, Math.round((g.saved / g.target) * 100)) : 0; return `<button class="row" data-g="${g.id}"><div class="tx-ic" style="background:#ff5a8a33">🐷</div><div class="r-main"><div class="r-title">${esc(g.name)}</div><div class="r-sub num">${formatVND(g.saved || 0)}${g.target ? ' / ' + formatVND(g.target) : ''}</div>${g.target ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ''}</div><span class="chev">›</span></button>`; }).join('')}
       <button class="row add" id="g-add">+ Thêm mục tiêu tiết kiệm</button></div>`;
   $$('[data-w]', v).forEach((b) => (b.onclick = () => openWalletSheet(wallet(b.dataset.w))));
   $('#w-add').onclick = () => openWalletSheet(null);
+  $('#b-add').onclick = () => openBudgetSheet(null);
+  $$('[data-budget]', v).forEach((b) => (b.onclick = () => openBudgetSheet(S.budgets.find((x) => x.id === b.dataset.budget))));
   $$('[data-g]', v).forEach((b) => (b.onclick = () => openGoalSheet(S.goals.find((g) => g.id === b.dataset.g))));
   $('#g-add').onclick = () => openGoalSheet(null);
 }
@@ -690,7 +719,7 @@ function renderThem(v) {
     <div class="section-h"><span>Cài lên màn hình chính</span></div>
     <div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p></div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.1</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.2</p>`;
   renderSiriCard();
   $('#bk-export').onclick = doExport;
   $('#bk-import').onclick = () => {
@@ -749,6 +778,85 @@ function openRulesSheet() {
     title: 'Đã nhớ danh mục', left: 'Đóng',
     body: entries.length ? `<div class="card">${entries.map(([k, id]) => { const c = cat(id); return `<div class="row"><div class="r-main"><div class="r-title" style="font-weight:500;text-transform:uppercase;font-size:14px">${esc(k)}</div><div class="r-sub">${c ? c.icon + ' ' + esc(c.name) : ''}</div></div><button class="pill-btn" data-rm="${esc(k)}">Bỏ</button></div>`; }).join('')}</div>` : '<div class="empty">Chưa nhớ ai. Chọn danh mục cho một khoản chuyển khoản là app nhớ người nhận đó.</div>',
     onMount(el, api) { $$('[data-rm]', el).forEach((b) => (b.onclick = async () => { delete S.rules[b.dataset.rm]; await setMeta('rules', S.rules); b.closest('.row').remove(); })); },
+  });
+}
+
+// ================= Ngân sách tháng =================
+// Mỗi ngân sách gắn với 1 danh mục chi, hạn mức tính theo tháng dương lịch.
+function monthKey(d = new Date()) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
+function spentIn(catId, month) {
+  let s = 0;
+  for (const t of S.txs) if (t.type === 'expense' && t.categoryId === catId && t.date.startsWith(month)) s += t.amount;
+  return s;
+}
+function budgetInfo(b, month = monthKey()) {
+  const spent = spentIn(b.catId, month);
+  const left = b.limit - spent;
+  const pct = b.limit ? spent / b.limit : 0;
+  return { spent, left, pct, level: pct >= 1 ? 'over' : pct >= 0.8 ? 'near' : 'ok' };
+}
+const LEVEL_COLOR = { ok: 'var(--income)', near: 'var(--warn)', over: 'var(--expense)' };
+function budgetRow(b, compact = false) {
+  const c = cat(b.catId); if (!c) return '';
+  const i = budgetInfo(b);
+  const sub = i.left >= 0 ? `Đã chi ${formatVND(i.spent)} · còn ${formatVND(i.left)}` : `Đã chi ${formatVND(i.spent)} · vượt ${formatVND(-i.left)}`;
+  return `<button class="row budget ${compact ? 'compact' : ''}" data-budget="${b.id}"><div class="tx-ic" style="background:${c.color}2e">${c.icon}</div>
+    <div class="r-main"><div class="b-top"><span class="r-title">${esc(c.name)}</span><span class="b-limit num ${i.level === 'over' ? 'neg' : ''}">${compact ? `${formatShort(i.spent)} / ${formatShort(b.limit)}` : formatVND(b.limit)}</span></div>
+    ${compact ? '' : `<div class="r-sub ${i.level === 'ok' ? '' : i.level === 'near' ? 'warn' : 'neg'}">${sub}</div>`}
+    <div class="progress"><i style="width:${Math.min(100, Math.round(i.pct * 100))}%;background:${LEVEL_COLOR[i.level]}"></i></div></div></button>`;
+}
+/** Câu báo ngân sách sau khi ghi một khoản chi. */
+function budgetNote(t) {
+  if (!t || t.type !== 'expense' || !t.categoryId || !t.amount) return '';
+  const b = S.budgets.find((x) => x.catId === t.categoryId);
+  if (!b || !t.date.startsWith(monthKey())) return '';
+  const i = budgetInfo(b);
+  const name = cat(b.catId)?.name || '';
+  return i.left >= 0 ? ` · ${name} còn ${formatVND(i.left)}` : ` · ${name} vượt ${formatVND(-i.left)}`;
+}
+async function saveBudgets() { await setMeta('budgets', S.budgets); }
+
+function openBudgetSheet(b) {
+  const isNew = !b;
+  const d = b ? { ...b } : { id: uid(), catId: null, limit: 0 };
+  const used = new Set(S.budgets.filter((x) => x.id !== d.id).map((x) => x.catId));
+  const grid = () => `<div class="cat-grid">${S.cats.filter((c) => c.type === 'expense' && !used.has(c.id)).map((c) => `<button class="cat ${c.id === d.catId ? 'on' : ''}" data-cat="${c.id}"><div class="tx-ic" style="background:${c.color}33">${c.icon}</div><span>${esc(c.name)}</span></button>`).join('')}</div>`;
+  openSheet({
+    title: isNew ? 'Thêm ngân sách' : 'Sửa ngân sách', left: 'Huỷ', right: 'Lưu',
+    body: `<div class="section-h"><span>Hạn mức mỗi tháng</span></div>
+      <div class="amount-box" id="bg-box"><input id="bg-limit" inputmode="text" autocomplete="off" placeholder="VD: 3tr" value="${d.limit ? d.limit.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''}"></div>
+      <p class="note" id="bg-hint" style="padding:8px 4px 0;text-align:center">Gõ 3tr, 500k hoặc 3.000.000</p>
+      <div class="section-h"><span>Danh mục</span></div>
+      <div class="card" id="bg-cats">${grid()}</div>
+      ${isNew ? '' : '<button class="danger" id="bg-del">Xoá ngân sách này</button>'}`,
+    onMount(el, api) {
+      const inp = $('#bg-limit', el), hint = $('#bg-hint', el);
+      inp.style.width = '100%'; inp.style.textAlign = 'center';
+      const read = () => {
+        const v = inp.value.trim();
+        if (!v) return 0;
+        if (/^[\d.]+$/.test(v) && v.replace(/\./g, '').length >= 4) return parseInt(v.replace(/\./g, ''), 10);
+        const p = parseQuick(v, { categories: S.cats, rules: {} });
+        return p ? p.amount : 0;
+      };
+      inp.oninput = () => { const n = read(); d.limit = n; hint.textContent = n ? formatVND(n) + ' mỗi tháng' : 'Gõ 3tr, 500k hoặc 3.000.000'; };
+      $$('#bg-cats [data-cat]', el).forEach((x) => (x.onclick = () => { d.catId = x.dataset.cat; $$('#bg-cats .cat', el).forEach((y) => y.classList.toggle('on', y === x)); }));
+      api.read = read;
+      const del = $('#bg-del', el);
+      if (del) del.onclick = async () => {
+        if (!window.confirm('Xoá ngân sách này?')) return;
+        S.budgets = S.budgets.filter((x) => x.id !== d.id); await saveBudgets(); api.close(); render(); toast('Đã xoá ngân sách');
+      };
+    },
+    async onRight(api) {
+      d.limit = api.read();
+      if (!d.limit) { toast('Nhập hạn mức, ví dụ 3tr'); return; }
+      if (!d.catId) { toast('Chọn danh mục'); return; }
+      const i = S.budgets.findIndex((x) => x.id === d.id);
+      if (i >= 0) S.budgets[i] = d; else S.budgets.push(d);
+      await saveBudgets(); api.close(); render();
+      toast(`${cat(d.catId).name}: ${formatVND(d.limit)} mỗi tháng`);
+    },
   });
 }
 

@@ -76,6 +76,14 @@ export async function status() {
   } catch (e) { return { url, key, online: false }; }
 }
 
+/** Gửi bản thu (WAV base64) lên hộp thư để Whisper chuyển thành chữ. */
+export async function transcribe(audio) {
+  const key = await inboxKey();
+  if (!key) { const e = new Error('Chưa kết nối hộp thư'); e.code = 'no_key'; throw e; }
+  const j = await call('/stt', { method: 'POST', key, body: { audio } });
+  return j.text || '';
+}
+
 /** Lấy các khoản đang chờ; onItems lưu vào sổ, xong thì xoá khỏi hộp thư. */
 export async function pull(onItems) {
   const key = await inboxKey();

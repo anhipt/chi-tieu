@@ -181,12 +181,24 @@ eq('nói trừ', [q('trừ 50 nghìn ăn sáng').amount, q('trừ 50 nghìn ăn 
 eq('1 triệu 2', [q('1 triệu 2 tiền nhà').amount, q('1 triệu 2 tiền nhà').note], [1200000, 'Tiền nhà']);
 eq('2 triệu 2 lần', q('2 triệu cho 2 người').amount, 2000000);
 eq('dictation 120.000 đồng', q('120.000 đồng đi chợ').amount, 120000);
+// --- Số đọc bằng chữ (micro / Siri) ---
+eq('năm mươi nghìn', [q('năm mươi nghìn ăn trưa').amount, q('năm mươi nghìn ăn trưa').note, q('năm mươi nghìn ăn trưa').categoryId], [50000, 'Ăn trưa', 'an-uong']);
+eq('một trăm hai mươi nghìn', q('một trăm hai mươi nghìn đi chợ').amount, 120000);
+eq('một triệu hai', [q('một triệu hai tiền nhà').amount, q('một triệu hai tiền nhà').note], [1200000, 'Tiền nhà']);
+eq('ba triệu rưỡi', q('ba triệu rưỡi mua giày').amount, 3500000);
+eq('hai trăm rưỡi', q('hai trăm rưỡi đổ xăng').amount, 250000);
+eq('năm mươi lăm', q('năm mươi lăm nghìn cà phê').amount, 55000);
+eq('năm chục', q('năm chục gửi xe').amount, 50000);
+eq('hai ly giữ nguyên', [q('hai ly trà sữa 60k').amount, q('hai ly trà sữa 60k').note], [60000, 'Hai ly trà sữa']);
+eq('năm nay giữ nguyên', q('học phí năm nay 5 triệu').note, 'Học phí năm nay');
+eq('cộng mười lăm triệu', [q('cộng mười lăm triệu lương').amount, q('cộng mười lăm triệu lương').type], [15000000, 'income']);
+eq('dấu chấm cuối câu', q('50 ăn trưa.').note, 'Ăn trưa');
 const sms = parseAgribankSms('Agribank: 16/12/2026 14:25 Tai khoan 5300205123456: -500,000VND. SD: 1,234,567VND. ND: tien dien thang 12', { now: NOW });
 eq('sms', [sms.amount, sms.type, sms.date, sms.categoryId], [500000, 'expense', '2026-12-16T14:25', 'hoa-don']);
 
 import { readFileSync } from 'node:fs';
 const here = (f) => new URL(f, import.meta.url);
-for (const f of ['parse.js', 'categories.js']) {
+for (const f of ['parse.js', 'categories.js', 'numwords.js']) {
   eq('worker copy ' + f, readFileSync(here('../worker/src/' + f), 'utf8') === readFileSync(here('../js/' + f), 'utf8'), true);
 }
 
