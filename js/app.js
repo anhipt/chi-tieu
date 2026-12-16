@@ -2,8 +2,7 @@ import { db, getMeta, setMeta, uid, exportAll, importAll, wipeAll, requestPersis
 import { DEFAULT_CATEGORIES, DEFAULT_WALLETS } from './categories.js';
 import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, pad } from './parse.js';
 import { toLunar } from './lunar.js';
-import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl, transcribe, inboxKey } from './inbox.js';
-import { canRecord, startRecording, toWavBase64 } from './voice.js';
+import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
 import { ghPull, ghStatus, ghConnect, ghDisconnect, looksLikeToken, GH_REPO, GH_ISSUES_URL } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
 
@@ -208,20 +207,24 @@ function renderComposer() {
         <button class="chip" id="c-date"><span id="c-date-l"></span></button>
         <button class="chip" id="c-wallet"><span id="c-wallet-l"></span></button>
         <button class="chip" id="c-cat"><span id="c-cat-l"></span></button></div></div>
+      <div class="dict-hint hidden" id="c-hint">🎤 Bấm nút micro ở góc dưới bàn phím rồi nói, ví dụ "năm mươi nghìn ăn trưa". Nói xong app tự ghi.</div>
       <div class="composer-row">
         <input class="c-input" id="c-text" placeholder='VD: gõ "50 ăn trưa"' autocomplete="off" autocorrect="off" enterkeyhint="done" value="${esc(c.text)}">
         <button class="mic" id="c-mic" aria-label="Nói">${SVG.mic}</button>
         <button class="save-btn" id="c-save">Ghi</button></div>
     </div>`;
   const input = $('#c-text');
-  input.oninput = () => { c.text = input.value; updateComposer(); };
+  input.oninput = () => { c.text = input.value; updateComposer(); onDictateInput(); };
+  input.onblur = () => setTimeout(() => { if (document.activeElement !== input) stopDictate(); }, 300);
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); composerSave(); } };
   $$('#c-seg button').forEach((b) => (b.onclick = () => { c.type = b.dataset.type; c.typeManual = true; if (c.catManual && cat(c.catId)?.type !== c.type) { c.catId = null; c.catManual = false; } updateComposer(); }));
   $('#c-date').onclick = pickComposerDate;
   $('#c-wallet').onclick = () => pickWallet(c.walletId, (id) => { c.walletId = id; updateComposer(); });
   $('#c-cat').onclick = () => pickCategory(c.type, c.catId, (id) => { c.catId = id; c.catManual = true; updateComposer(); });
   $('#c-save').onclick = composerSave;
-  $('#c-mic').onclick = startVoice;
+  const micBtn = $('#c-mic');
+  micBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); startVoice(); });
+  micBtn.onclick = (e) => e.preventDefault();
   updateComposer();
 }
 
@@ -258,6 +261,7 @@ function updateComposer() {
 
 async function composerSave() {
   const c = S.comp;
+  stopDictate();
   const p = composerParsed();
   if (!p.amount) { toast('Chưa thấy số tiền. Gõ kiểu "50 ăn trưa"'); $('#c-text').focus(); return; }
   const t = await saveTx({
@@ -308,44 +312,34 @@ function pickCategory(type, current, cb) {
 }
 
 // ---------- Giọng nói ----------
-// Thu âm trong app rồi chuyển chữ trên hộp thư Cloudflare (Whisper). Bộ nhận giọng nói của Safari
-// không chạy trong app cài ở màn hình chính, nên không dùng nữa.
-let recSession = null;
-async function startVoice() {
+// Web app không tự bật được micro đọc chính tả của iOS. Cách gần nhất: bấm micro trong app là mở bàn phím
+// ngay (phải focus trong cùng cú bấm thì iPhone mới bật bàn phím), hiện gợi ý chỉ vào nút micro của bàn phím.
+// Nói xong, chữ ngừng thay đổi khoảng 1,8 giây và đã có số tiền thì app tự ghi.
+let dictTimer = 0;
+function startVoice() {
   const input = $('#c-text');
+  input.focus();
+  S.comp.dictating = true;
+  showDictateHint(true);
+}
+function showDictateHint(on) {
+  const h = $('#c-hint');
+  if (h) h.classList.toggle('hidden', !on);
   const mic = $('#c-mic');
-  if (recSession) { recSession.stop(); return; }
-  if (!canRecord()) { input.focus(); toast('Máy không cho thu âm, dùng nút micro trên bàn phím'); return; }
-  if (!(await inboxKey())) {
-    input.focus();
-    toast('Bấm nút micro trên bàn phím iPhone để nói');
-    return;
-  }
-  let session;
-  try {
-    session = await startRecording({ onLevel: (l) => { mic.style.boxShadow = `0 0 0 ${Math.round(3 + l * 9)}px rgba(255,98,89,.35)`; } });
-  } catch (e) {
-    input.focus();
-    toast(e && e.name === 'NotAllowedError' ? 'Chưa cho phép micro. Vào Cài đặt → Safari → Micro' : 'Không mở được micro');
-    return;
-  }
-  recSession = session;
-  mic.classList.add('listening');
-  input.value = ''; input.placeholder = 'Đang nghe… nói xong tự dừng';
-  const reset = () => { recSession = null; mic.classList.remove('listening', 'busy'); mic.style.boxShadow = ''; input.placeholder = 'VD: gõ "50 ăn trưa"'; };
-  try {
-    const blob = await session.done;
-    mic.classList.remove('listening'); mic.classList.add('busy'); mic.style.boxShadow = '';
-    input.placeholder = 'Đang chuyển thành chữ…';
-    const text = await transcribe(await toWavBase64(blob));
-    reset();
-    if (!text) { toast('Không nghe rõ, nói lại nhé'); return; }
-    S.comp.text = text; S.comp.voice = true; input.value = text; updateComposer();
-    if (!composerParsed().amount) toast('Chưa nghe thấy số tiền, sửa lại trong ô');
-  } catch (e) {
-    reset();
-    toast(e.code === 'silent' ? 'Không nghe thấy tiếng, bấm micro rồi nói to hơn' : e.code === 'unreachable' ? 'Không tới được hộp thư, kiểm tra mạng' : e.code === 'no_ai' ? 'Hộp thư chưa bật chuyển giọng nói' : 'Chuyển giọng nói lỗi: ' + (e.message || e));
-  }
+  if (mic) mic.classList.toggle('listening', on);
+}
+function onDictateInput() {
+  if (!S.comp.dictating) return;
+  clearTimeout(dictTimer);
+  dictTimer = setTimeout(() => {
+    if (!S.comp.dictating) return;
+    if (composerParsed().amount) composerSave();
+  }, 1800);
+}
+function stopDictate() {
+  clearTimeout(dictTimer);
+  S.comp.dictating = false;
+  showDictateHint(false);
 }
 
 // ================= Nhập từ ảnh / chữ dán =================
@@ -700,8 +694,8 @@ function renderThem(v) {
     <div class="card" id="theme-card"></div>
     <div class="section-h"><span>Ghi bằng Siri</span></div>
     <div class="card" id="gh-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra kho GitHub…</div></div></div></div>
-    <div class="section-h"><span>Nút micro trong app (Cloudflare)</span></div>
-    <p class="note" style="padding:0 4px 10px">Chỉ cần nếu muốn nút micro trong app tự chuyển giọng nói thành chữ. Không dùng thì bấm micro trên bàn phím iPhone.</p>
+    <div class="section-h"><span>Hộp thư Cloudflare (không bắt buộc)</span></div>
+    <p class="note" style="padding:0 4px 10px">Cách cũ, dùng thay cho kho GitHub. Đã chuyển sang GitHub thì bỏ qua phần này.</p>
     <div class="card" id="siri-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra hộp thư…</div></div></div></div>
     <div class="section-h"><span>Ghi khoản từ ảnh chuyển khoản</span></div>
     <div class="card"><p class="note" style="padding-top:16px">Cách 1, trong app: chuyển khoản xong thì chụp màn hình, mở app bấm <b>Quét</b> rồi chọn ảnh vừa chụp. App tự đọc số tiền, người nhận, giờ, nội dung. Lần đầu tải bộ đọc chữ khoảng 5MB, sau đó đọc không cần mạng.</p>
@@ -726,7 +720,7 @@ function renderThem(v) {
     <div class="section-h"><span>Cài lên màn hình chính</span></div>
     <div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p></div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.3</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.4</p>`;
   renderThemeCard();
   renderGhCard();
   renderSiriCard();
