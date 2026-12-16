@@ -1,0 +1,14 @@
+// Cloudflare Workers Builds đang nối với kho này (Worker tên "chi-tieu").
+// File này để bản build đó đưa lên hộp thư Siri (worker/src/index.js), không phải bản web của app.
+// App web vẫn chạy trên GitHub Pages: https://anhipt.github.io/chi-tieu/
+{
+  "name": "chi-tieu",
+  "main": "worker/src/index.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "INBOX", "class_name": "Inbox" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Inbox"] }]
+}
