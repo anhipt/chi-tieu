@@ -2,6 +2,7 @@ import { db, getMeta, setMeta, uid, exportAll, importAll, wipeAll, requestPersis
 import { DEFAULT_CATEGORIES, DEFAULT_WALLETS } from './categories.js';
 import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, pad } from './parse.js';
 import { toLunar } from './lunar.js';
+import { pull as inboxPull, status as inboxStatus, connect as inboxConnect } from './inbox.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -123,10 +124,11 @@ function txRow(t) {
   const w = wallet(t.walletId);
   const title = t.party || t.note || (c ? c.name : 'Khoản chi');
   const sub = [t.date.slice(11, 16), w ? w.name : '', t.party && t.note ? t.note : (t.party && t.content ? t.content : '')].filter(Boolean).join(' · ');
-  const tag = c ? `<span class="tag">${esc(c.name)}</span>` : '<span class="tag warn">Chưa chọn mục</span>';
-  return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(title)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num ${t.type === 'income' ? 'pos' : 'neg'}">${formatVND(signed(t), true)}</div>${tag}</div></button>`;
+  const tag = !t.amount ? '<span class="tag warn">Thiếu số tiền</span>' : c ? `<span class="tag">${esc(c.name)}</span>` : '<span class="tag warn">Chưa chọn mục</span>';
+  return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(title)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right">${t.amount ? `<div class="tx-amt num ${t.type === 'income' ? 'pos' : 'neg'}">${formatVND(signed(t), true)}</div>` : '<div class="tx-amt num muted">—</div>'}${tag}</div></button>`;
 }
 function bindTxRows(el) { $$('[data-tx]', el).forEach((b) => (b.onclick = () => openTxSheet(S.txs.find((t) => t.id === b.dataset.tx)))); }
+function needsReview(t) { return !t.categoryId || !t.amount; }
 function sumDay(list) { return list.reduce((s, t) => s + signed(t), 0); }
 
 // ================= Điều hướng =================
@@ -153,13 +155,13 @@ function renderGhi(v) {
   const todayTx = S.txs.filter((t) => t.date.startsWith(today));
   const weekAgo = dayKey(new Date(Date.now() - 7 * 864e5));
   const recent = S.txs.filter((t) => !t.date.startsWith(today) && t.date.slice(0, 10) >= weekAgo).slice(0, 20);
-  const review = S.txs.filter((t) => !t.categoryId);
+  const review = S.txs.filter(needsReview);
   const showInstall = isIOS && !isStandalone() && !localStorage.getItem('hideInstall');
   v.innerHTML = `
     <div class="topbar"><h1>Ghi chi tiêu</h1>
       <div class="top-actions"><button class="pill-btn accent" id="btn-scan">${SVG.scan}Quét</button><button class="pill-btn" id="btn-paste">${SVG.paste}Dán</button></div></div>
     ${showInstall ? `<button class="banner info" id="b-install"><span>📲</span><span class="grow">Cài app: bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"</span><span id="b-install-x">✕</span></button>` : ''}
-    ${review.length ? `<button class="banner" id="b-review"><span>⚠️</span><span class="grow">${review.length} khoản chưa chọn danh mục</span><span>›</span></button>` : ''}
+    ${review.length ? `<button class="banner" id="b-review"><span>⚠️</span><span class="grow">${review.length} khoản cần xem lại</span><span>›</span></button>` : ''}
     <div class="section-h"><span>Hôm nay · <span class="num">${formatVND(sumDay(todayTx), sumDay(todayTx) !== 0)}</span></span><button class="link" id="see-all">Xem tất cả ›</button></div>
     <div class="card">${todayTx.length ? todayTx.map(txRow).join('') : `<div class="empty">Chưa ghi khoản nào hôm nay.<br>Gõ <b>50 ăn trưa</b> ở ô dưới, hoặc bấm <b>Quét</b> để đọc ảnh chuyển khoản.</div>`}</div>
     ${recent.length ? `<div class="section-h"><span>Gần đây</span></div><div class="card">${recent.map(txRow).join('')}</div>` : ''}`;
@@ -176,9 +178,9 @@ function renderGhi(v) {
 }
 
 function openReview() {
-  const list = () => S.txs.filter((t) => !t.categoryId);
+  const list = () => S.txs.filter(needsReview);
   openSheet({
-    title: 'Cần chọn danh mục', left: 'Đóng',
+    title: 'Cần xem lại', left: 'Đóng',
     body: `<div class="card" id="rv-list">${list().map(txRow).join('')}</div><p class="note" style="padding:12px 4px">Chọn danh mục một lần, lần sau người nhận đó tự vào đúng mục.</p>`,
     onMount(el, api) {
       const bind = () => $$('[data-tx]', el).forEach((b) => (b.onclick = () => openTxSheet(S.txs.find((t) => t.id === b.dataset.tx), {
@@ -663,6 +665,8 @@ function renderThem(v) {
   const url = location.origin + location.pathname;
   v.innerHTML = `
     <div class="topbar"><span class="spacer"></span><div class="title-center">Tiện ích</div><span class="spacer"></span></div>
+    <div class="section-h"><span>Ghi bằng Siri</span></div>
+    <div class="card" id="siri-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra hộp thư…</div></div></div></div>
     <div class="section-h"><span>Ghi khoản từ ảnh chuyển khoản</span></div>
     <div class="card"><p class="note" style="padding-top:16px">Cách 1, trong app: chuyển khoản xong thì chụp màn hình, mở app bấm <b>Quét</b> rồi chọn ảnh vừa chụp. App tự đọc số tiền, người nhận, giờ, nội dung. Lần đầu tải bộ đọc chữ khoảng 5MB, sau đó đọc không cần mạng.</p>
       <p class="note">Cách 2, phím tắt iPhone (đọc chữ chuẩn hơn): tạo phím tắt "Ghi CK" theo các bước dưới, gán vào chạm 2 lần mặt lưng. Chụp màn hình xong, gõ 2 lần mặt lưng, mở app bấm <b>Dán</b>.</p>
@@ -686,7 +690,8 @@ function renderThem(v) {
     <div class="section-h"><span>Cài lên màn hình chính</span></div>
     <div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p></div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.0</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.1</p>`;
+  renderSiriCard();
   $('#bk-export').onclick = doExport;
   $('#bk-import').onclick = () => {
     const f = $('#file-backup'); f.value = '';
@@ -747,6 +752,75 @@ function openRulesSheet() {
   });
 }
 
+// ================= Hộp thư Siri =================
+const WALLET_WORDS = [['momo', /\bmomo\b/i], ['agribank', /\bagri(bank)?\b/i], ['tien-mat', /ti[eề]n m[aặ]t/i]];
+let pulling = false;
+async function pullInbox() {
+  if (pulling || document.hidden) return;
+  pulling = true;
+  try {
+    const n = await inboxPull(async (items) => {
+      const done = [];
+      for (const it of items) {
+        const id = 'siri-' + it.id;
+        if (!S.txs.some((t) => t.id === id)) {
+          let text = it.text;
+          let walletId = S.lastWallet;
+          for (const [w, re] of WALLET_WORDS) {
+            if (re.test(text) && wallet(w)) { walletId = w; text = text.replace(re, ' ').replace(/\s(bằng|qua|từ)\s*$/i, ' ').trim(); break; }
+          }
+          const when = toLocalISO(new Date(it.created));
+          const p = parseQuick(text, { now: when, categories: S.cats, rules: S.rules }) || { amount: 0, type: 'expense', note: text, categoryId: null };
+          const t = { id, createdAt: it.created, type: p.type, amount: p.amount || 0, categoryId: p.categoryId, walletId,
+            date: p.date && p.date.slice(0, 10) !== when.slice(0, 10) ? p.date : when, note: p.note || it.text, party: '', source: it.source || 'siri', raw: it.text };
+          await db.put('tx', t);
+          S.txs.push(t);
+        }
+        done.push(it.id);
+      }
+      sortTx();
+      return done;
+    });
+    if (n) { toast(`Đã kéo về ${n} khoản từ Siri`); render(); }
+  } catch (e) { /* mất mạng thì lần sau kéo */ }
+  finally { pulling = false; }
+}
+
+async function renderSiriCard() {
+  const box = $('#siri-card'); if (!box) return;
+  const st = await inboxStatus();
+  if (!$('#siri-card')) return;
+  if (!st.url) { box.innerHTML = '<div class="row"><div class="r-main"><div class="r-title">Chưa bật</div><div class="r-sub">Hộp thư Siri chưa được đưa lên Cloudflare</div></div></div>'; return; }
+  if (!st.key) {
+    box.innerHTML = `<button class="row" id="siri-connect"><div class="r-main"><div class="r-title">Kết nối Siri</div><div class="r-sub">${st.claimed ? 'Hộp thư đã có mã, cần dán mã cũ' : 'Bấm để tạo mã khoá cho máy này'}</div></div><span class="chev">›</span></button>`;
+    $('#siri-connect').onclick = async () => {
+      try {
+        let key = null;
+        if (st.claimed) { key = (window.prompt('Dán mã khoá hộp thư (có trong phím tắt Ghi chi):') || '').trim().replace(/^Bearer\s+/i, ''); if (!key) return; }
+        await inboxConnect(key); toast('Đã kết nối hộp thư'); renderSiriCard();
+      } catch (e) { toast(e.code === 'claimed' ? 'Mã không khớp với hộp thư' : 'Không kết nối được: ' + e.message); }
+    };
+    return;
+  }
+  const endpoint = st.url + '/siri';
+  const header = 'Bearer ' + st.key;
+  box.innerHTML = `
+    <div class="row"><div class="r-main"><div class="r-title">Đã kết nối${st.online ? '' : ' · đang mất mạng'}</div><div class="r-sub">Mở app là tự kéo các khoản đã nói với Siri về</div></div></div>
+    <button class="row" data-copy="${esc(endpoint)}"><div class="r-main"><div class="r-title">Chép địa chỉ URL</div><div class="r-sub">${esc(endpoint)}</div></div><span class="chev">⧉</span></button>
+    <button class="row" data-copy="${esc(header)}"><div class="r-main"><div class="r-title">Chép mã khoá</div><div class="r-sub">Bearer ••••••${esc(st.key.slice(-4))}</div></div><span class="chev">⧉</span></button>
+    <ol class="steps" style="padding-top:12px">
+      <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>.</li>
+      <li>Thêm <b>Đọc chính tả văn bản</b> (Dictate Text), mục Ngôn ngữ chọn <b>Tiếng Việt</b>.</li>
+      <li>Thêm <b>Nhận nội dung của URL</b> (Get Contents of URL), dán <b>địa chỉ URL</b> ở trên. Mở rộng tác vụ: Phương thức <b>POST</b>; Tiêu đề thêm khoá <b>Authorization</b>, giá trị dán <b>mã khoá</b>; Nội dung yêu cầu chọn <b>JSON</b>, thêm trường Văn bản tên <b>text</b>, giá trị chọn biến <b>Văn bản đã đọc chính tả</b>.</li>
+      <li>Thêm <b>Đọc văn bản</b> (Speak Text) với <b>Nội dung của URL</b>.</li>
+      <li>Thử: nói <b>"Hey Siri, Ghi chi"</b>, rồi nói <b>"50 ăn trưa"</b>. Siri đọc lại khoản vừa ghi.</li>
+    </ol>
+    <p class="note">Nói thêm "momo" hoặc "agribank" để ghi vào đúng ví, ví dụ "120 nghìn đi chợ momo".</p>`;
+  $$('[data-copy]', box).forEach((b) => (b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép'); } catch (e) { window.prompt('Chép thủ công:', b.dataset.copy); }
+  }));
+}
+
 // ================= Bàn phím iPhone: giữ ô ghi nhanh trên bàn phím =================
 function watchKeyboard() {
   const vv = window.visualViewport; if (!vv) return;
@@ -774,6 +848,8 @@ async function boot() {
   if (imp) { history.replaceState(null, '', location.pathname); handleImportText(imp, 'shortcut'); }
   if (params.get('scan') === '1') startScan();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); pullInbox(); } });
+  pullInbox();
+  setInterval(pullInbox, 60000);
 }
 boot().catch((e) => { document.body.innerHTML = `<p style="padding:40px 20px;color:#fff">Lỗi khởi động: ${esc(e.message)}</p>`; });

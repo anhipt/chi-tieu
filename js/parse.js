@@ -115,11 +115,19 @@ export function parseQuick(input, opts = {}) {
     }
   }
 
+  let spokenSign = '';
+  const sm = text.match(/^\s*(cộng|thu|trừ|chi)\s+(?=[\d+\-−])/i);
+  if (sm) { spokenSign = /^(cộng|thu)$/i.test(sm[1]) ? '+' : '-'; text = text.slice(sm[0].length); }
   const found = [];
   for (const m of text.matchAll(QUICK_AMOUNT)) {
     const [, pre, sign, num, unit, tail] = m;
     const start = m.index + pre.length;
-    found.push({ sign, num, unit: unit || '', tail: tail || '', start, end: m.index + m[0].length, value: moneyFrom(num, unit, tail) });
+    let end = m.index + m[0].length, tl = tail || '';
+    if (!tl && unit && UNIT_TR.includes(unit.toLowerCase())) {
+      const sp = text.slice(end).match(/^\s(\d{1,3})(?![\d\p{L}])/u);
+      if (sp) { tl = sp[1]; end += sp[0].length; }
+    }
+    found.push({ sign: sign || spokenSign, num, unit: unit || '', tail: tl, start, end, value: moneyFrom(num, unit, tl) });
   }
   if (!found.length) return { amount: 0, note: text, type: 'expense', date: toLocalISO(date), categoryId: null };
   found.sort((a, b) => (b.unit ? 2 : 0) + (digitsOnly(b.num) >= 1000 ? 1 : 0) - ((a.unit ? 2 : 0) + (digitsOnly(a.num) >= 1000 ? 1 : 0)) || a.start - b.start);

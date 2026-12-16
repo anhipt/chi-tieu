@@ -176,6 +176,11 @@ eq('learned rule', m5.categoryId, 'gia-dinh');
 
 const ocrAgri = parseReceipt('14:26 5G 80%\nAgribank E-Mobile Banking\nGiao dịch thành công\n-500,000 VND\nNgày giao dịch 16/12/2026 14:25:41\nTên người hưởng NGUYEN VAN BINH\nSố tiền:200.000đ', { now: NOW });
 eq('same-line time', [ocrAgri.date, ocrAgri.party], ['2026-12-16T14:25', 'NGUYEN VAN BINH']);
+eq('nói cộng', [q('cộng 15 triệu lương').amount, q('cộng 15 triệu lương').type, q('cộng 15 triệu lương').note], [15000000, 'income', 'Lương']);
+eq('nói trừ', [q('trừ 50 nghìn ăn sáng').amount, q('trừ 50 nghìn ăn sáng').type], [50000, 'expense']);
+eq('1 triệu 2', [q('1 triệu 2 tiền nhà').amount, q('1 triệu 2 tiền nhà').note], [1200000, 'Tiền nhà']);
+eq('2 triệu 2 lần', q('2 triệu cho 2 người').amount, 2000000);
+eq('dictation 120.000 đồng', q('120.000 đồng đi chợ').amount, 120000);
 const sms = parseAgribankSms('Agribank: 16/12/2026 14:25 Tai khoan 5300205123456: -500,000VND. SD: 1,234,567VND. ND: tien dien thang 12', { now: NOW });
 eq('sms', [sms.amount, sms.type, sms.date, sms.categoryId], [500000, 'expense', '2026-12-16T14:25', 'hoa-don']);
 
