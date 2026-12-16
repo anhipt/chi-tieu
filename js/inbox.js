@@ -25,6 +25,11 @@ export function inboxUrl() {
   return cfgP;
 }
 
+export async function clearInboxUrl() {
+  await setMeta('inboxUrl', null);
+  cfgP = null;
+}
+
 export async function inboxKey() { return getMeta('inboxKey', null); }
 
 function newKey() {
@@ -36,11 +41,18 @@ function newKey() {
 async function call(path, { method = 'GET', body, key } = {}) {
   const url = await inboxUrl();
   if (!url) throw new Error('Hộp thư chưa được đưa lên');
-  const r = await fetch(url + path, {
+  let r;
+  try {
+    r = await fetch(url + path, {
     method,
     headers: { ...(key ? { Authorization: 'Bearer ' + key } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  });
+    });
+  } catch (e) {
+    const err = new Error('Không tới được hộp thư ở địa chỉ ' + url.replace(/^https?:\/\//, '') + '. Hộp thư chưa được tạo trên Cloudflare, hoặc địa chỉ bị sai.');
+    err.code = 'unreachable';
+    throw err;
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(j.error || 'HTTP ' + r.status); e.code = j.error; throw e; }
   return j;

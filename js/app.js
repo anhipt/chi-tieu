@@ -2,7 +2,7 @@ import { db, getMeta, setMeta, uid, exportAll, importAll, wipeAll, requestPersis
 import { DEFAULT_CATEGORIES, DEFAULT_WALLETS } from './categories.js';
 import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, pad } from './parse.js';
 import { toLunar } from './lunar.js';
-import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl } from './inbox.js';
+import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -795,10 +795,20 @@ async function renderSiriCard() {
     $('#siri-url').onclick = async () => {
       let v = '';
       try { v = await navigator.clipboard.readText(); } catch (e) { /* iOS có thể chặn */ }
-      if (!/workers\.dev/.test(v || '')) v = window.prompt('Dán địa chỉ hộp thư Cloudflare:') || '';
+      if (!/^https:\/\/[^\s/]+\.workers\.dev\/?$/i.test((v || '').trim())) v = window.prompt('Dán địa chỉ hộp thư Cloudflare (dạng https://chi-tieu-inbox….workers.dev):') || '';
       if (!v.trim()) return;
       try { await setInboxUrl(v); toast('Đã lưu địa chỉ'); renderSiriCard(); } catch (e) { toast(e.message); }
     };
+    return;
+  }
+  const host = st.url.replace(/^https?:\/\//, '');
+  if (!st.online) {
+    box.innerHTML = `<div class="row"><div class="r-main"><div class="r-title" style="color:var(--warn)">Không tới được hộp thư</div><div class="r-sub">${esc(host)}</div></div></div>
+      <p class="note" style="padding-top:4px">Hộp thư ở địa chỉ này chưa có hoặc địa chỉ bị sai. Làm xong bước đưa hộp thư lên Cloudflare rồi bấm Thử lại, hoặc dán lại đúng địa chỉ Cloudflare hiện ra.</p>
+      <button class="row" id="siri-retry"><div class="r-main"><div class="r-title">Thử lại</div></div><span class="chev">›</span></button>
+      <button class="row" id="siri-change"><div class="r-main"><div class="r-title">Đổi địa chỉ hộp thư</div></div><span class="chev">›</span></button>`;
+    $('#siri-retry').onclick = () => { box.innerHTML = '<div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra hộp thư…</div></div></div>'; renderSiriCard(); };
+    $('#siri-change').onclick = async () => { await clearInboxUrl(); renderSiriCard(); };
     return;
   }
   if (!st.key) {
@@ -808,14 +818,14 @@ async function renderSiriCard() {
         let key = null;
         if (st.claimed) { key = (window.prompt('Dán mã khoá hộp thư (có trong phím tắt Ghi chi):') || '').trim().replace(/^Bearer\s+/i, ''); if (!key) return; }
         await inboxConnect(key); toast('Đã kết nối hộp thư'); renderSiriCard();
-      } catch (e) { toast(e.code === 'claimed' ? 'Mã không khớp với hộp thư' : 'Không kết nối được: ' + e.message); }
+      } catch (e) { toast(e.code === 'claimed' ? 'Mã không khớp với hộp thư' : e.code === 'unreachable' ? 'Không tới được hộp thư' : 'Không kết nối được: ' + e.message); renderSiriCard(); }
     };
     return;
   }
   const endpoint = st.url + '/siri';
   const header = 'Bearer ' + st.key;
   box.innerHTML = `
-    <div class="row"><div class="r-main"><div class="r-title">Đã kết nối${st.online ? '' : ' · đang mất mạng'}</div><div class="r-sub">Mở app là tự kéo các khoản đã nói với Siri về</div></div></div>
+    <div class="row"><div class="r-main"><div class="r-title">Đã kết nối</div><div class="r-sub">Mở app là tự kéo các khoản đã nói với Siri về</div></div></div>
     <button class="row" data-copy="${esc(endpoint)}"><div class="r-main"><div class="r-title">Chép địa chỉ URL</div><div class="r-sub">${esc(endpoint)}</div></div><span class="chev">⧉</span></button>
     <button class="row" data-copy="${esc(header)}"><div class="r-main"><div class="r-title">Chép mã khoá</div><div class="r-sub">Bearer ••••••${esc(st.key.slice(-4))}</div></div><span class="chev">⧉</span></button>
     <ol class="steps" style="padding-top:12px">
