@@ -4,6 +4,8 @@ import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toL
 import { toLunar } from './lunar.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl, transcribe, inboxKey } from './inbox.js';
 import { canRecord, startRecording, toWavBase64 } from './voice.js';
+import { ghPull, ghStatus, ghConnect, ghDisconnect, looksLikeToken, GH_REPO, GH_ISSUES_URL } from './ghinbox.js';
+import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -315,8 +317,8 @@ async function startVoice() {
   if (recSession) { recSession.stop(); return; }
   if (!canRecord()) { input.focus(); toast('Máy không cho thu âm, dùng nút micro trên bàn phím'); return; }
   if (!(await inboxKey())) {
-    toast('Kết nối hộp thư ở Tiện ích để dùng nút micro');
-    setTab('them');
+    input.focus();
+    toast('Bấm nút micro trên bàn phím iPhone để nói');
     return;
   }
   let session;
@@ -694,7 +696,12 @@ function renderThem(v) {
   const url = location.origin + location.pathname;
   v.innerHTML = `
     <div class="topbar"><span class="spacer"></span><div class="title-center">Tiện ích</div><span class="spacer"></span></div>
+    <div class="section-h"><span>Giao diện</span></div>
+    <div class="card" id="theme-card"></div>
     <div class="section-h"><span>Ghi bằng Siri</span></div>
+    <div class="card" id="gh-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra kho GitHub…</div></div></div></div>
+    <div class="section-h"><span>Nút micro trong app (Cloudflare)</span></div>
+    <p class="note" style="padding:0 4px 10px">Chỉ cần nếu muốn nút micro trong app tự chuyển giọng nói thành chữ. Không dùng thì bấm micro trên bàn phím iPhone.</p>
     <div class="card" id="siri-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra hộp thư…</div></div></div></div>
     <div class="section-h"><span>Ghi khoản từ ảnh chuyển khoản</span></div>
     <div class="card"><p class="note" style="padding-top:16px">Cách 1, trong app: chuyển khoản xong thì chụp màn hình, mở app bấm <b>Quét</b> rồi chọn ảnh vừa chụp. App tự đọc số tiền, người nhận, giờ, nội dung. Lần đầu tải bộ đọc chữ khoảng 5MB, sau đó đọc không cần mạng.</p>
@@ -719,7 +726,9 @@ function renderThem(v) {
     <div class="section-h"><span>Cài lên màn hình chính</span></div>
     <div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p></div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.2</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.3</p>`;
+  renderThemeCard();
+  renderGhCard();
   renderSiriCard();
   $('#bk-export').onclick = doExport;
   $('#bk-import').onclick = () => {
@@ -867,7 +876,8 @@ async function pullInbox() {
   if (pulling || document.hidden) return;
   pulling = true;
   try {
-    const n = await inboxPull(async (items) => {
+    let n = 0;
+    const save = async (items) => {
       const done = [];
       for (const it of items) {
         const id = 'siri-' + it.id;
@@ -888,10 +898,87 @@ async function pullInbox() {
       }
       sortTx();
       return done;
-    });
+    };
+    try { n += await ghPull(save); } catch (e) { /* mất mạng hoặc mã hỏng thì lần sau kéo */ }
+    try { n += await inboxPull(save); } catch (e) { /* như trên */ }
     if (n) { toast(`Đã kéo về ${n} khoản từ Siri`); render(); }
-  } catch (e) { /* mất mạng thì lần sau kéo */ }
+  } catch (e) { /* bỏ qua */ }
   finally { pulling = false; }
+}
+
+
+// ---------- Hộp thư Siri trên GitHub ----------
+async function renderGhCard() {
+  const box = $('#gh-card'); if (!box) return;
+  const st = await ghStatus();
+  if (!$('#gh-card')) return;
+  const tokenUrl = 'https://github.com/settings/personal-access-tokens/new';
+  if (!st.token) {
+    box.innerHTML = `
+      <p class="note" style="padding-top:16px">Phím tắt "Ghi chi" gửi câu bạn nói vào kho riêng tư <b>${GH_REPO}</b>. Mở app là tự kéo về. Cần 1 mã GitHub chỉ có quyền trên đúng kho này, bạn tự tạo:</p>
+      <ol class="steps">
+        <li>Mở <a href="${tokenUrl}" target="_blank" rel="noopener" style="color:var(--accent)">trang tạo mã GitHub</a>.</li>
+        <li><b>Token name</b>: chi-tieu-inbox. <b>Expiration</b>: chọn thời hạn dài nhất.</li>
+        <li><b>Repository access</b>: Only select repositories → chọn <b>chi-tieu-inbox</b>.</li>
+        <li><b>Permissions</b> → Repository permissions → <b>Issues</b>: Read and write.</li>
+        <li>Bấm <b>Generate token</b>, rồi <b>Copy</b> mã (bắt đầu bằng github_pat_).</li>
+      </ol>
+      <button class="row" id="gh-paste"><div class="r-main"><div class="r-title" style="color:var(--accent)">Dán mã GitHub</div><div class="r-sub">Mã chỉ lưu trên iPhone này</div></div><span class="chev">›</span></button>`;
+    $('#gh-paste').onclick = async () => {
+      let v = '';
+      try { v = (await navigator.clipboard.readText()).trim(); } catch (e) { /* iOS có thể chặn */ }
+      if (!looksLikeToken(v)) v = (window.prompt('Dán mã GitHub (github_pat_…):') || '').trim();
+      if (!v) return;
+      try { await ghConnect(v); toast('Đã kết nối kho GitHub'); renderGhCard(); pullInbox(); } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+  if (!st.online) {
+    box.innerHTML = `<div class="row"><div class="r-main"><div class="r-title" style="color:var(--warn)">Không đọc được kho GitHub</div><div class="r-sub">${esc(st.error ? st.error.message : '')}</div></div></div>
+      <button class="row" id="gh-retry"><div class="r-main"><div class="r-title">Thử lại</div></div><span class="chev">›</span></button>
+      <button class="row" id="gh-off"><div class="r-main"><div class="r-title">Dán mã GitHub khác</div></div><span class="chev">›</span></button>`;
+    $('#gh-retry').onclick = () => renderGhCard();
+    $('#gh-off').onclick = async () => { await ghDisconnect(); renderGhCard(); };
+    return;
+  }
+  box.innerHTML = `
+    <div class="row"><div class="r-main"><div class="r-title">Đã kết nối kho GitHub</div><div class="r-sub">Mở app là tự kéo các câu đã nói với Siri về</div></div></div>
+    <button class="row" data-copy="${GH_ISSUES_URL}"><div class="r-main"><div class="r-title">Chép địa chỉ URL</div><div class="r-sub">${GH_ISSUES_URL}</div></div><span class="chev">⧉</span></button>
+    <button class="row" data-copy="Bearer ${esc(st.token)}"><div class="r-main"><div class="r-title">Chép mã khoá</div><div class="r-sub">Bearer ${esc(st.token.slice(0, 11))}••••••${esc(st.token.slice(-4))}</div></div><span class="chev">⧉</span></button>
+    <ol class="steps" style="padding-top:12px">
+      <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>.</li>
+      <li>Thêm <b>Đọc chính tả văn bản</b> (Dictate Text), mục Ngôn ngữ chọn <b>Tiếng Việt</b>.</li>
+      <li>Thêm <b>Nhận nội dung của URL</b> (Get Contents of URL), dán <b>địa chỉ URL</b> ở trên. Mở rộng tác vụ: Phương thức <b>POST</b>. Tiêu đề thêm 2 dòng: <b>Authorization</b> = dán <b>mã khoá</b>; <b>Accept</b> = application/vnd.github+json. Nội dung yêu cầu chọn <b>JSON</b>, thêm trường Văn bản tên <b>title</b>, giá trị chọn biến <b>Văn bản đã đọc chính tả</b>.</li>
+      <li>Thêm <b>Đọc văn bản</b> (Speak Text), gõ "Đã ghi" rồi chèn biến <b>Văn bản đã đọc chính tả</b>.</li>
+      <li>Thử: nói <b>"Hey Siri, Ghi chi"</b>, rồi nói <b>"50 ăn trưa"</b>. Mở app là khoản đó vào sổ.</li>
+    </ol>
+    <p class="note">Nói thêm "momo" hoặc "agribank" để ghi vào đúng ví.</p>
+    <button class="row" id="gh-off"><div class="r-main"><div class="r-title" style="color:var(--expense)">Ngắt kết nối GitHub</div></div></button>`;
+  $$('[data-copy]', box).forEach((b) => (b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép'); } catch (e) { window.prompt('Chép thủ công:', b.dataset.copy); }
+  }));
+  $('#gh-off').onclick = async () => { if (!window.confirm('Ngắt kết nối kho GitHub trên máy này?')) return; await ghDisconnect(); renderGhCard(); };
+}
+
+// ---------- Giao diện ----------
+function renderThemeCard() {
+  const box = $('#theme-card'); if (!box) return;
+  const t = loadTheme();
+  const isCustom = !ACCENTS.some(([c]) => c.toLowerCase() === t.accent.toLowerCase());
+  box.innerHTML = `
+    <div class="theme-label">Nền</div>
+    <div class="swatches bg">${Object.entries(BACKGROUNDS).map(([k, b]) => `<button class="bg-sw ${t.bg === k ? 'on' : ''}" data-bg="${k}"><span class="bg-dot" style="background:${b.vars.bg};border-color:${b.vars['surface-3']}"><i style="background:${b.vars.surface}"></i></span><span>${b.name}</span></button>`).join('')}</div>
+    <div class="theme-label">Màu chủ đạo</div>
+    <div class="swatches acc">${ACCENTS.map(([c, n]) => `<button class="acc-sw ${t.accent.toLowerCase() === c ? 'on' : ''}" data-acc="${c}" aria-label="${n}" style="background:${c}"></button>`).join('')}
+      <label class="acc-sw custom ${isCustom ? 'on' : ''}" style="${isCustom ? `background:${t.accent}` : ''}" aria-label="Tự chọn màu"><input type="color" id="acc-pick" value="${t.accent}"><span>${isCustom ? '' : '+'}</span></label></div>
+    <button class="row" id="theme-reset"><div class="r-main"><div class="r-title">Về mặc định</div></div><span class="chev">›</span></button>`;
+  const set = (patch) => { saveTheme({ ...loadTheme(), ...patch }); renderThemeCard(); };
+  $$('[data-bg]', box).forEach((b) => (b.onclick = () => set({ bg: b.dataset.bg })));
+  $$('[data-acc]', box).forEach((b) => (b.onclick = () => set({ accent: b.dataset.acc })));
+  const pick = $('#acc-pick', box);
+  pick.oninput = () => { saveTheme({ ...loadTheme(), accent: pick.value }); };
+  pick.onchange = () => set({ accent: pick.value });
+  $('#theme-reset', box).onclick = () => set({ ...DEFAULT_THEME });
 }
 
 async function renderSiriCard() {
