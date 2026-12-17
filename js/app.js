@@ -720,7 +720,7 @@ function renderThem(v) {
     <div class="section-h"><span>Cài lên màn hình chính</span></div>
     <div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p></div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.5</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.5.1</p>`;
   renderThemeCard();
   renderGhCard();
   renderSiriCard();
@@ -903,11 +903,25 @@ async function pullInbox() {
 
 // ---------- Hộp thư Siri trên GitHub ----------
 
-async function readTokenFromUser() {
+const cleanToken = (s) => String(s || '').replace(/^\s*Bearer\s+/i, '').replace(/\s+/g, '');
+async function readTokenFromUser(typed) {
+  if (looksLikeToken(cleanToken(typed))) return cleanToken(typed);
   let v = '';
-  try { v = (await navigator.clipboard.readText()).trim(); } catch (e) { /* iOS có thể chặn */ }
-  if (!looksLikeToken(v)) v = (window.prompt('Dán mã GitHub (github_pat_…):') || '').trim();
+  try { v = cleanToken(await navigator.clipboard.readText()); } catch (e) { /* iOS có thể chặn */ }
+  if (!looksLikeToken(v)) v = cleanToken(window.prompt('Dán mã GitHub (github_pat_…):') || '');
   return v;
+}
+
+// Lỗi khi dán mã hiện ngay trong thẻ cho tới lần thử sau, không chỉ thoáng qua.
+function ghError(e) {
+  const el = $('#gh-err');
+  const msg = (e && e.message) || 'Không kết nối được';
+  if (el) { el.textContent = msg; el.hidden = false; } else toast(msg);
+}
+function ghBusy(on) {
+  const el = $('#gh-err'); if (!el) return;
+  el.hidden = !on; el.textContent = on ? 'Đang kiểm tra mã với GitHub…' : '';
+  el.classList.toggle('busy', on);
 }
 
 async function renderGhCard() {
@@ -929,16 +943,18 @@ async function renderGhCard() {
       </ol>
       <div class="field gh-repo"><label>Kho</label><input id="gh-repo" placeholder="tự nhận ${DEFAULT_REPO_NAME}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(st.repo || '')}"></div>
       <p class="note gh-repo-note">Để trống nếu kho tên ${DEFAULT_REPO_NAME}. Kho tên khác thì gõ tên-github/tên-kho.</p>
-      <button class="row" id="gh-paste"><div class="r-main"><div class="r-title" style="color:var(--accent)">Dán mã GitHub</div><div class="r-sub">Chỉ lưu trên máy này, cập nhật không mất</div></div><span class="chev">›</span></button>`;
+      <button class="row" id="gh-paste"><div class="r-main"><div class="r-title" style="color:var(--accent)">Dán mã GitHub</div><div class="r-sub">Chỉ lưu trên máy này, cập nhật không mất</div></div><span class="chev">›</span></button>
+      <p class="note warn-note gh-err" id="gh-err" hidden></p>`;
     $('#gh-paste').onclick = async () => {
       const repoIn = $('#gh-repo').value;
-      const v = await readTokenFromUser();
+      const v = await readTokenFromUser(repoIn);
       if (!v) return;
+      ghBusy(true);
       try {
         const r = await ghConnect(v, repoIn);
         toast(r.isPrivate ? `Đã kết nối kho ${r.repo}` : `Đã kết nối ${r.repo}. Kho đang công khai, nên chuyển sang Private`);
         renderGhCard(); pullInbox();
-      } catch (e) { toast(e.message); }
+      } catch (e) { ghBusy(false); ghError(e); }
     };
     return;
   }
@@ -948,13 +964,14 @@ async function renderGhCard() {
       : esc(st.error ? st.error.message : '') + '. Mã cũ vẫn giữ cho tới khi mã mới kiểm tra đạt.';
     box.innerHTML = `${browserNote}<div class="row"><div class="r-main"><div class="r-title" style="color:var(--warn)">Không đọc được kho ${esc(st.repo)}</div><div class="r-sub wrap">${msg}</div></div></div>
       <button class="row" id="gh-retry"><div class="r-main"><div class="r-title">Thử lại</div></div><span class="chev">›</span></button>
-      ${code === 'unreachable' ? '' : `<button class="row" id="gh-new"><div class="r-main"><div class="r-title">Dán mã GitHub mới</div><div class="r-sub">Dùng khi mã cũ hết hạn hoặc đã xoá</div></div><span class="chev">›</span></button>`}
+      ${code === 'unreachable' ? '' : `<button class="row" id="gh-new"><div class="r-main"><div class="r-title">Dán mã GitHub mới</div><div class="r-sub">Dùng khi mã cũ hết hạn hoặc đã xoá</div></div><span class="chev">›</span></button><p class="note warn-note gh-err" id="gh-err" hidden></p>`}
       <button class="row" id="gh-off"><div class="r-main"><div class="r-title" style="color:var(--expense)">Ngắt kết nối GitHub</div></div></button>`;
     $('#gh-retry').onclick = () => { box.innerHTML = '<div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra kho GitHub…</div></div></div>'; renderGhCard(); };
     if ($('#gh-new')) $('#gh-new').onclick = async () => {
       const v = await readTokenFromUser();
       if (!v) return;
-      try { await ghConnect(v, st.repo); toast('Đã thay mã GitHub'); renderGhCard(); pullInbox(); } catch (e) { toast(e.message); }
+      ghBusy(true);
+      try { await ghConnect(v, st.repo); toast('Đã thay mã GitHub'); renderGhCard(); pullInbox(); } catch (e) { ghBusy(false); ghError(e); }
     };
     $('#gh-off').onclick = async () => { if (!window.confirm('Ngắt kết nối và xoá mã GitHub trên máy này?')) return; await ghDisconnect(); renderGhCard(); };
     return;

@@ -268,3 +268,5 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .gh-repo { border-top: 1px solid var(--line); }
 .gh-repo-note { padding-top: 6px; font-size: 13px; }
 .r-sub.wrap { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
+.gh-err { margin: 0 12px 12px; }
+.gh-err.busy { color: var(--text-2); background: var(--surface-2); }

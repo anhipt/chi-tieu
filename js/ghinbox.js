@@ -67,15 +67,28 @@ const gh = (repo, path, opts = {}) => call(`https://api.github.com/repos/${repo}
 export async function ghConnect(token, repoInput) {
   token = String(token || '').trim();
   if (!looksLikeToken(token)) throw Object.assign(new Error('Mã GitHub phải bắt đầu bằng github_pat_'), { code: 'format' });
+  // Lỡ dán mã vào ô Kho thì coi như ô Kho để trống.
+  if (looksLikeToken(repoInput)) repoInput = '';
   let repo = normalizeRepo(repoInput);
   if (String(repoInput || '').trim() && !repo) throw Object.assign(new Error('Tên kho phải có dạng tên-github/tên-kho'), { code: 'format' });
   if (!repo) {
-    const me = await call('https://api.github.com/user', { token });
+    let me;
+    try { me = await call('https://api.github.com/user', { token }); } catch (e) {
+      if (e.code === 'no_access') e.message = 'Không đọc được tài khoản của mã, hãy gõ tên kho vào ô Kho';
+      throw e;
+    }
     if (!me || !me.login) throw Object.assign(new Error('Không đọc được tài khoản của mã, hãy gõ tên kho'), { code: 'no_access' });
     repo = `${me.login}/${DEFAULT_REPO_NAME}`;
   }
-  const info = await gh(repo, '', { token });
-  await gh(repo, '/issues?state=open&per_page=1', { token });
+  let info;
+  try { info = await gh(repo, '', { token }); } catch (e) {
+    if (e.code === 'no_access') e.message = `Mã này không mở được kho ${repo}. Khi tạo mã, mục Repository access phải chọn Only select repositories và chọn đúng kho này`;
+    throw e;
+  }
+  try { await gh(repo, '/issues?state=open&per_page=1', { token }); } catch (e) {
+    if (e.code === 'no_access') e.message = 'Mã mở được kho nhưng thiếu quyền Issues. Sửa mã: Repository permissions, Issues chọn Read and write';
+    throw e;
+  }
   repo = info && info.full_name ? info.full_name : repo;
   await setMeta('ghToken', token); await setMeta('ghRepo', repo);
   lsSet(LS_TOKEN, token); lsSet(LS_REPO, repo);
