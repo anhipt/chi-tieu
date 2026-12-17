@@ -9,7 +9,7 @@ import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringM
 
 // ================= Trạng thái =================
 const S = {
-  tab: 'ghi',
+  tab: 'ghi', soView: 'lich', userName: '',
   txs: [], wallets: [], goals: [], cats: [], rules: {}, budgets: [], recurring: [],
   calMonth: firstOfMonth(new Date()), calSel: dayKey(new Date()),
   repMonth: firstOfMonth(new Date()),
@@ -57,6 +57,7 @@ async function load() {
   S.budgets = await getMeta('budgets', []);
   S.recurring = await getMeta('recurring', []);
   S.lastWallet = await getMeta('lastWallet', 'tien-mat');
+  S.userName = await getMeta('userName', '');
   S.comp.walletId = S.lastWallet;
   sortTx();
 }
@@ -165,16 +166,38 @@ function setTab(tab) {
 }
 function render() {
   const v = $('#view');
-  v.classList.toggle('has-composer', S.tab === 'ghi');
-  ({ ghi: renderGhi, lich: renderLich, baocao: renderBaoCao, vi: renderVi, them: renderThem })[S.tab](v);
+  if (S.tab !== 'ghi') S.comp.open = false;
+  v.classList.toggle('has-composer', S.tab === 'ghi' && !!S.comp.open);
+  ({ ghi: renderGhi, so: renderSo, vi: renderVi, them: renderThem })[S.tab](v);
   $('#composer-slot').innerHTML = '';
-  if (S.tab === 'ghi') renderComposer();
+  if (S.tab === 'ghi' && S.comp.open) renderComposer();
 }
 
 // ================= Tab Ghi =================
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
 const isStandalone = () => window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
+// ---------- Tổng quan (Hướng B) ----------
+const VN_MONTH = (d) => `Tháng ${d.getMonth() + 1}`;
+function greeting() {
+  const h = new Date().getHours();
+  const part = h < 11 ? 'Chào buổi sáng' : h < 14 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
+  return S.userName ? `${part}, ${S.userName}` : part;
+}
+const initial = () => (S.userName ? S.userName.trim().split(/\s+/).pop().charAt(0).toUpperCase() : '☺');
+function monthStats() {
+  const mk = monthKey();
+  let out = 0, inc = 0;
+  for (const t of S.txs) if (t.date.startsWith(mk)) { if (t.type === 'expense') out += t.amount; else if (t.type === 'income') inc += t.amount; }
+  const bTotal = S.budgets.reduce((s, b) => s + b.limit, 0);
+  const bSpent = S.budgets.reduce((s, b) => s + budgetInfo(b).spent, 0);
+  const now = new Date(), daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate();
+  return { out, inc, bTotal, bSpent, daysLeft };
+}
+function ring(pct, size = 86, stroke = 9, color = '#fff', track = 'rgba(255,255,255,.22)', label = '') {
+  const r = (size - stroke) / 2, c = 2 * Math.PI * r, len = Math.max(0, Math.min(1, pct)) * c;
+  return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${stroke}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${len} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/>${label ? `<text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" fill="currentColor" font-size="${size * 0.21}" font-weight="800">${label}</text>` : ''}</svg>`;
+}
 function renderGhi(v) {
   const today = dayKey(new Date());
   const todayTx = S.txs.filter((t) => t.date.startsWith(today));
@@ -182,26 +205,193 @@ function renderGhi(v) {
   const recent = S.txs.filter((t) => !t.date.startsWith(today) && t.date.slice(0, 10) >= weekAgo).slice(0, 20);
   const review = S.txs.filter(needsReview);
   const showInstall = isIOS && !isStandalone() && !localStorage.getItem('hideInstall');
+  const m = monthStats(), now = new Date();
+  const pct = m.bTotal ? m.bSpent / m.bTotal : 0;
+  const daySum = sumDay(todayTx);
   v.innerHTML = `
-    <div class="topbar"><h1>Ghi chi tiêu</h1>
-      <div class="top-actions"><button class="pill-btn accent" id="btn-scan">${SVG.scan}Quét</button><button class="pill-btn" id="btn-paste">${SVG.paste}Dán</button></div></div>
+    <div class="hdr"><div class="hello"><span>${WD[now.getDay()]}, ${now.getDate()}/${now.getMonth() + 1}</span><b>${esc(greeting())}</b></div><button class="avatar" id="btn-name" aria-label="Tên của bạn">${esc(initial())}</button></div>
+    <button class="hero" id="hero"><div class="hero-main"><div class="h-l">${VN_MONTH(now)} đã chi</div><div class="h-v num">${formatVND(m.out)}</div>
+      <div class="h-s">${m.bTotal ? `Ngân sách ${formatShort(m.bTotal)} · còn ${m.daysLeft} ngày` : `Đã thu ${formatVND(m.inc)} · bấm để đặt ngân sách`}</div></div>
+      ${m.bTotal ? `<div class="hero-ring">${ring(pct, 86, 9, pct > 1 ? '#ffd0d4' : '#fff', 'rgba(255,255,255,.22)', Math.round(pct * 100) + '%')}</div>` : ''}</button>
+    <div class="acts">
+      <button class="act" id="act-type"><i style="background:var(--accent-soft)">⌨️</i>Gõ nhanh</button>
+      <button class="act" id="act-voice"><i style="background:rgba(61,220,151,.16)">🎙</i>Nói</button>
+      <button class="act" id="act-scan"><i style="background:rgba(59,140,255,.16)">🧾</i>Quét ảnh</button>
+      <button class="act" id="act-paste"><i style="background:rgba(255,176,32,.16)">📋</i>Dán chữ</button></div>
     ${showInstall ? `<button class="banner info" id="b-install"><span>📲</span><span class="grow">Cài app: bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"</span><span id="b-install-x">✕</span></button>` : ''}
     ${review.length ? `<button class="banner" id="b-review"><span>⚠️</span><span class="grow">${review.length} khoản cần xem lại</span><span>›</span></button>` : ''}
-    ${S.budgets.length ? `<div class="section-h"><span>Ngân sách tháng ${new Date().getMonth() + 1}</span><button class="link" id="see-budget">Sửa ›</button></div><div class="card">${S.budgets.map((b) => budgetRow(b, true)).join('')}</div>` : ''}
-    <div class="section-h"><span>Hôm nay · <span class="num">${formatVND(sumDay(todayTx), sumDay(todayTx) !== 0)}</span></span><button class="link" id="see-all">Xem tất cả ›</button></div>
-    <div class="card">${todayTx.length ? todayTx.map(txRow).join('') : `<div class="empty">Chưa ghi khoản nào hôm nay.<br>Gõ <b>50 ăn trưa</b> ở ô dưới, hoặc bấm <b>Quét</b> để đọc ảnh chuyển khoản.</div>`}</div>
-    ${recent.length ? `<div class="section-h"><span>Gần đây</span></div><div class="card">${recent.map(txRow).join('')}</div>` : ''}`;
+    <div class="sh"><span>Hôm nay</span><span class="num ${daySum < 0 ? 'neg' : daySum > 0 ? 'pos' : 'muted'}">${formatVND(daySum, daySum !== 0)}</span></div>
+    <div class="card">${todayTx.length ? todayTx.map(txRow).join('') : `<div class="empty">Chưa ghi khoản nào hôm nay.<br>Bấm <b>+</b> rồi gõ <b>50 ăn trưa</b>, hoặc <b>Quét ảnh</b> chuyển khoản.</div>`}</div>
+    ${recent.length ? `<div class="sh"><span>Gần đây</span><button class="link" id="see-all">Xem sổ ›</button></div><div class="card">${recent.map(txRow).join('')}</div>` : ''}`;
   bindTxRows(v);
-  $('#btn-scan').onclick = startScan;
-  $('#btn-paste').onclick = startPaste;
-  $('#see-all').onclick = () => setTab('lich');
-  if (S.budgets.length) { $('#see-budget').onclick = () => setTab('vi'); $$('[data-budget]', v).forEach((b) => (b.onclick = () => openBudgetSheet(S.budgets.find((x) => x.id === b.dataset.budget)))); }
+  $('#act-type').onclick = () => openComposer(false);
+  $('#act-voice').addEventListener('pointerdown', (e) => { e.preventDefault(); openComposer(true); });
+  $('#act-scan').onclick = startScan;
+  $('#act-paste').onclick = startPaste;
+  $('#btn-name').onclick = openNameSheet;
+  $('#hero').onclick = () => (m.bTotal ? setTab('vi') : openBudgetSheet(null));
+  if ($('#see-all')) $('#see-all').onclick = () => setTab('so');
   if (review.length) $('#b-review').onclick = openReview;
-  if (showInstall) {
-    $('#b-install').onclick = (e) => {
-      if (e.target.id === 'b-install-x') { localStorage.setItem('hideInstall', '1'); render(); } else setTab('them');
-    };
-  }
+  if (showInstall) $('#b-install').onclick = (e) => { if (e.target.id === 'b-install-x') { localStorage.setItem('hideInstall', '1'); render(); } else setTab('them'); };
+}
+
+// Ô ghi nhanh chỉ hiện khi bấm +, Gõ nhanh hoặc Nói. Bàn phím phải bật trong cùng cú bấm nên render rồi focus ngay.
+function openComposer(voice) {
+  S.comp.open = true;
+  if (S.tab !== 'ghi') { S.tab = 'ghi'; $$('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === 'ghi')); render(); }
+  else if (!$('#composer')) renderComposer();
+  $('#view').classList.add('has-composer');
+  const input = $('#c-text');
+  input.focus();
+  if (voice) { S.comp.dictating = true; showDictateHint(true); }
+}
+function closeComposer() {
+  S.comp.open = false; stopDictate();
+  $('#composer-slot').innerHTML = '';
+  $('#view').classList.remove('has-composer');
+}
+
+function openNameSheet() {
+  openSheet({
+    title: 'Tên của bạn', left: 'Bỏ qua', right: 'Lưu',
+    body: `<p class="note" style="padding:0 4px 12px">App dùng tên này để chào bạn. Tên chỉ lưu trên máy này.</p>
+      <div class="card"><div class="field"><label>Tên</label><input id="nm" value="${esc(S.userName)}" placeholder="VD: Minh" autocomplete="given-name" maxlength="30"></div></div>`,
+    onMount(el) { setTimeout(() => $('#nm', el).focus(), 300); },
+    onClose() { setMeta('askedName', true); },
+    async onRight(api) {
+      S.userName = $('#nm', api.el).value.trim().slice(0, 30);
+      await setMeta('userName', S.userName); await setMeta('askedName', true);
+      api.close(); render();
+    },
+  });
+}
+
+// ---------- Sổ: Lịch và Báo cáo ----------
+function renderSo(v) {
+  v.innerHTML = `<div class="hdr"><div class="hello"><span>Sổ chi tiêu</span><b>${S.soView === 'lich' ? 'Lịch' : 'Báo cáo'}</b></div>
+      ${S.soView === 'lich' ? '<button class="pill-btn" id="cal-today">Hôm nay</button>' : ''}</div>
+    <div class="pills"><button data-so="lich" class="${S.soView === 'lich' ? 'on' : ''}">Lịch</button><button data-so="baocao" class="${S.soView === 'baocao' ? 'on' : ''}">Báo cáo</button></div>
+    <div id="so-body"></div>`;
+  $$('[data-so]', v).forEach((b) => (b.onclick = () => { S.soView = b.dataset.so; render(); }));
+  (S.soView === 'lich' ? renderLich : renderBaoCao)($('#so-body'));
+}
+
+// ---------- Tài chính ----------
+function lighten(hex, k) {
+  const n = parseInt(hex.replace('#', ''), 16);
+  const f = (x) => Math.round(x + (255 - x) * k);
+  return `rgb(${f((n >> 16) & 255)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
+}
+const GOAL_COLORS = ['#ff5a8a', '#64d2ff', '#ffb020', '#3ddc97', '#a78bfa', '#ff7a45'];
+function walletCard(w) {
+  const bal = walletBalance(w);
+  const sub = !w.balanceSet ? 'Chưa nhập số dư' : w.rate ? `Lãi ${String(w.rate).replace('.', ',')}%/năm` : `${walletTxCount(w)} khoản đã ghi`;
+  const col = /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '#3b8cff';
+  return `<button class="wcard" data-w="${w.id}" style="background:linear-gradient(135deg, ${col}, ${lighten(col, 0.28)})"><div class="wc-n">${w.icon} ${esc(w.name)}</div><div><div class="wc-v num">${formatVND(bal)}</div><div class="wc-s ${w.balanceSet ? '' : 'warn'}">${sub}</div></div></button>`;
+}
+function renderVi(v) {
+  const total = S.wallets.reduce((s, w) => s + walletBalance(w), 0);
+  const savings = S.goals.reduce((s, g) => s + savedOf(g), 0);
+  v.innerHTML = `
+    <div class="hdr"><div class="hello"><span>Tổng tiền trong ví</span><b class="num ${total < 0 ? 'neg' : ''}">${formatVND(total)}</b></div><button class="pill-btn accent" id="bal-scan">${SVG.scan}Quét số dư</button></div>
+    <div class="wcards">${S.wallets.map(walletCard).join('')}
+      <button class="wcard add" id="w-add"><div class="wc-n">+ Thêm ví</div><div class="wc-s">Ngân hàng, ví điện tử</div></button>
+      ${S.wallets.some((w) => w.rate) ? '' : '<button class="wcard add" id="w-add-ttt"><div class="wc-n">💰 Túi Thần Tài</div><div class="wc-s">Thêm ví sinh lời, app tự cộng lãi</div></button>'}</div>
+    <div class="sh"><span>Quỹ tiết kiệm${savings ? ` · <span class="num">${formatShort(savings)}</span>` : ''}</span><button class="link" id="g-add">+ Thêm</button></div>
+    ${S.goals.length ? `<div class="tiles">${S.goals.map((g, i) => { const sv = savedOf(g); const pct = g.target ? sv / g.target : 0; const col = GOAL_COLORS[i % GOAL_COLORS.length];
+      return `<button class="tile" data-g="${g.id}"><div class="tile-top"><span class="tile-ic">🐷</span>${g.target ? `<span class="mini-ring">${ring(pct, 46, 5, col, 'var(--surface-2)', Math.min(999, Math.round(pct * 100)) + '%')}</span>` : ''}</div><div class="tile-n">${esc(g.name)}</div><div class="tile-v num">${formatShort(sv)}${g.target ? ' / ' + formatShort(g.target) : ''}</div></button>`; }).join('')}</div>`
+      : '<div class="card"><div class="empty">Chưa có quỹ nào. Bấm <b>+ Thêm</b> để mở quỹ, ví dụ IELTS.</div></div>'}
+    <div class="sh"><span>Ngân sách ${VN_MONTH(new Date()).toLowerCase()}${S.budgets.length ? ` · <span class="num">${formatShort(S.budgets.reduce((a, b) => a + b.limit, 0))}</span>` : ''}</span><button class="link" id="b-add">+ Thêm</button></div>
+    <div class="card">${S.budgets.length ? S.budgets.map((b) => budgetRow(b)).join('') : '<div class="empty">Chưa đặt ngân sách. Ví dụ Ăn uống 3 triệu một tháng.</div>'}</div>
+    <div class="sh"><span>Khoản định kỳ hằng tháng</span><button class="link" id="r-add">+ Thêm</button></div>
+    <div class="card">${S.recurring.length ? S.recurring.map(recRow).join('') : '<div class="empty">Chưa có. Ví dụ phí quản lý tài khoản ngân hàng.</div>'}</div>`;
+  $$('[data-w]', v).forEach((b) => (b.onclick = () => openWalletSheet(wallet(b.dataset.w))));
+  $('#w-add').onclick = () => openWalletSheet(null);
+  $('#bal-scan').onclick = startBalanceScan;
+  if ($('#w-add-ttt')) $('#w-add-ttt').onclick = () => openWalletSheet(null, { name: 'Túi Thần Tài', icon: '💰', color: '#ffb020', saving: true });
+  $('#r-add').onclick = () => openRecurringSheet(null);
+  $$('[data-rec]', v).forEach((b) => (b.onclick = () => openRecurringSheet(S.recurring.find((r) => r.id === b.dataset.rec))));
+  $('#b-add').onclick = () => openBudgetSheet(null);
+  $$('[data-budget]', v).forEach((b) => (b.onclick = () => openBudgetSheet(S.budgets.find((x) => x.id === b.dataset.budget))));
+  $$('[data-g]', v).forEach((b) => (b.onclick = () => openGoalSheet(S.goals.find((g) => g.id === b.dataset.g))));
+  $('#g-add').onclick = () => openGoalSheet(null);
+}
+
+// ---------- Tiện ích: ô, mỗi ô mở một phần ----------
+function renderThem(v) {
+  const url = location.origin + location.pathname;
+  const tiles = [
+    ['name', '👤', 'Tên của bạn', S.userName || 'Chưa đặt', 'rgba(124,108,255,.18)'],
+    ['siri', '🎙', 'Ghi bằng Siri', 'Hộp thư GitHub', 'rgba(61,220,151,.16)'],
+    ['scan', '🧾', 'Quét ảnh', 'Chuyển khoản, số dư', 'rgba(59,140,255,.16)'],
+    ['theme', '🎨', 'Giao diện', (BACKGROUNDS[loadTheme().bg] || {}).name || '', 'rgba(216,74,166,.18)'],
+    ['cats', '▦', 'Danh mục', `${S.cats.length} mục`, 'rgba(255,176,32,.16)'],
+    ['backup', '⇪', 'Sao lưu', `${S.txs.length} khoản`, 'rgba(100,210,255,.16)'],
+    ['install', '📲', 'Cài lên iPhone', 'Màn hình chính', 'rgba(255,122,69,.16)'],
+    ['rec', '↻', 'Khoản định kỳ', `${S.recurring.length} khoản`, 'rgba(167,139,250,.16)'],
+  ];
+  v.innerHTML = `
+    <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
+    <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
+    <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.0</p>`;
+  $('#btn-name').onclick = openNameSheet;
+  const tools = {
+    name: openNameSheet,
+    rec: () => setTab('vi'),
+    theme: () => openSheet({ title: 'Giao diện', left: 'Xong', body: '<div class="card" id="theme-card"></div>', onMount() { renderThemeCard(); }, onClose: render }),
+    siri: () => openSheet({ title: 'Ghi bằng Siri', left: 'Xong',
+      body: `<div class="card" id="gh-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra kho GitHub…</div></div></div></div>
+        <div class="section-h"><span>Hộp thư Cloudflare (không bắt buộc)</span></div>
+        <p class="note" style="padding:0 4px 10px">Cách cũ, dùng thay cho kho GitHub. Đã chuyển sang GitHub thì bỏ qua phần này.</p>
+        <div class="card" id="siri-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra hộp thư…</div></div></div></div>`,
+      onMount() { renderGhCard(); renderSiriCard(); } }),
+    scan: () => openSheet({ title: 'Quét ảnh', left: 'Xong',
+      body: `<div class="card"><p class="note" style="padding-top:16px">Ảnh chuyển khoản: chuyển khoản xong thì chụp màn hình, ở Tổng quan bấm <b>Quét ảnh</b> rồi chọn ảnh. App tự đọc số tiền, người nhận, giờ, nội dung.</p>
+        <p class="note">Ảnh số dư: ở Tài chính bấm <b>Quét số dư</b>, chọn ảnh màn hình số dư MoMo hoặc ngân hàng. App điền số dư từng ví để bạn xem lại.</p>
+        <p class="note">Phím tắt iPhone (đọc chữ chuẩn hơn): tạo phím tắt "Ghi CK", gán vào chạm 2 lần mặt lưng. Chụp màn hình xong, gõ 2 lần mặt lưng, mở app bấm <b>Dán chữ</b>.</p>
+        <ol class="steps">
+          <li>Mở app <b>Phím tắt</b>, bấm dấu <b>+</b>, đặt tên <b>Ghi CK</b>.</li>
+          <li>Thêm tác vụ <b>Tìm ảnh</b> (Find Photos): thêm bộ lọc <b>Là ảnh chụp màn hình</b>, sắp xếp <b>Ngày tạo · Mới nhất trước</b>, bật <b>Giới hạn 1</b>.</li>
+          <li>Thêm <b>Trích xuất văn bản từ hình ảnh</b> (Extract Text from Image).</li>
+          <li>Thêm <b>Sao chép vào bảng tạm</b> (Copy to Clipboard).</li>
+          <li>Thêm <b>Hiển thị thông báo</b>, gõ: Đã đọc xong, mở Chi Tiêu bấm Dán chữ.</li>
+          <li>Vào <b>Cài đặt → Trợ năng → Cảm ứng → Chạm vào mặt sau → Chạm hai lần</b>, chọn <b>Ghi CK</b>.</li>
+        </ol></div>
+        <div class="section-h"><span>Tự ghi bằng SMS Agribank</span></div>
+        <div class="card"><div class="row"><div class="r-main"><div class="r-title">Đang tắt</div><div class="r-sub">Bật được khi bạn đăng ký SMS biến động số dư ở Agribank</div></div></div></div>` }),
+    cats: () => openSheet({ title: 'Danh mục', left: 'Xong',
+      body: `<div class="card"><button class="row" id="cat-add"><div class="r-main"><div class="r-title">Thêm danh mục</div><div class="r-sub">${S.cats.filter((c) => c.type === 'expense').length} mục chi, ${S.cats.filter((c) => c.type === 'income').length} mục thu</div></div><span class="chev">›</span></button>
+        <button class="row" id="rules"><div class="r-main"><div class="r-title">Người nhận đã nhớ danh mục</div><div class="r-sub">${Object.keys(S.rules).length} người</div></div><span class="chev">›</span></button></div>`,
+      onMount(el) { $('#cat-add', el).onclick = openCatSheet; $('#rules', el).onclick = openRulesSheet; } }),
+    backup: () => openSheet({ title: 'Sao lưu dữ liệu', left: 'Xong',
+      body: `<div class="card"><p class="note" style="padding-top:16px">Dữ liệu chỉ nằm trên iPhone này. Xoá icon app khỏi màn hình chính là mất dữ liệu, nên thỉnh thoảng xuất file sao lưu cất vào Tệp hoặc iCloud. File sao lưu không chứa mã GitHub.</p>
+        <button class="row" id="bk-export"><div class="r-main"><div class="r-title">Xuất file sao lưu</div><div class="r-sub">${S.txs.length} khoản, ${S.wallets.length} ví</div></div><span class="chev">›</span></button>
+        <button class="row" id="bk-import"><div class="r-main"><div class="r-title">Nhập từ file sao lưu</div><div class="r-sub">Ghi đè dữ liệu hiện có</div></div><span class="chev">›</span></button></div>`,
+      onMount(el, api) {
+        $('#bk-export', el).onclick = doExport;
+        $('#bk-import', el).onclick = () => {
+          const f = $('#file-backup'); f.value = '';
+          f.onchange = async () => {
+            const file = f.files[0]; if (!file) return;
+            try {
+              const data = JSON.parse(await file.text());
+              if (!window.confirm('Nhập file này sẽ thay toàn bộ dữ liệu hiện tại. Tiếp tục?')) return;
+              await importAll(data); await load(); api.close(); render(); toast('Đã nhập dữ liệu');
+            } catch (e) { toast('File không hợp lệ'); }
+          };
+          f.click();
+        };
+      } }),
+    install: () => openSheet({ title: 'Cài lên màn hình chính', left: 'Xong',
+      body: `<div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p>
+        <p class="note">Luôn mở app bằng biểu tượng trên màn hình chính. Mở bằng Safari là một bộ dữ liệu khác.</p></div>` }),
+  };
+  $$('[data-tool]', v).forEach((b) => (b.onclick = () => tools[b.dataset.tool]()));
+  $('#wipe').onclick = async () => {
+    if (!window.confirm('Xoá hết mọi khoản, ví và mục tiêu? Không lấy lại được nếu chưa sao lưu.')) return;
+    await wipeAll(); await load(); render(); toast('Đã xoá dữ liệu');
+  };
 }
 
 function openReview() {
@@ -224,7 +414,7 @@ function renderComposer() {
   $('#composer-slot').innerHTML = `
     <div class="composer" id="composer">
       <div class="composer-row"><div class="c-amount num" id="c-amt">0đ</div>
-        <div class="seg" id="c-seg"><button data-type="expense">Chi</button><button data-type="income">Thu</button></div></div>
+        <div class="seg" id="c-seg"><button data-type="expense">Chi</button><button data-type="income">Thu</button></div><button class="c-close" id="c-close" aria-label="Đóng">✕</button></div>
       <div class="composer-row"><div class="chips">
         <button class="chip" id="c-date"><span id="c-date-l"></span></button>
         <button class="chip" id="c-wallet"><span id="c-wallet-l"></span></button>
@@ -237,7 +427,12 @@ function renderComposer() {
     </div>`;
   const input = $('#c-text');
   input.oninput = () => { c.text = input.value; updateComposer(); onDictateInput(); };
-  input.onblur = () => setTimeout(() => { if (document.activeElement !== input) stopDictate(); }, 300);
+  input.onblur = () => setTimeout(() => {
+    if (document.activeElement === input) return;
+    stopDictate();
+    if (!c.text.trim() && !sheets.length) closeComposer();
+  }, 300);
+  $('#c-close').onclick = () => { c.text = ''; closeComposer(); };
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); composerSave(); } };
   $$('#c-seg button').forEach((b) => (b.onclick = () => { c.type = b.dataset.type; c.typeManual = true; if (c.catManual && cat(c.catId)?.type !== c.type) { c.catId = null; c.catManual = false; } updateComposer(); }));
   $('#c-date').onclick = pickComposerDate;
@@ -297,12 +492,12 @@ async function composerSave() {
     const g = goal(p.goalId);
     if (p.dir === 'out' && p.amount > savedOf(g)) { toast(`Quỹ ${g.name} chỉ còn ${formatVND(savedOf(g))}`); return; }
     const t = await saveTx({ type: 'saving', amount: p.amount, walletId: p.walletId, goalId: p.goalId, dir: p.dir, date: p.date, note: '', source: c.voice ? 'voice' : 'manual' });
-    Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, date: null, voice: false, type: 'expense' });
+    Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, date: null, voice: false, type: 'expense', open: false });
     toast(savingToast(t)); render(); return;
   }
   if (p.type === 'transfer') {
     const t = await saveTx({ type: 'transfer', amount: p.amount, walletId: p.walletId, toWalletId: p.toWalletId, date: p.date, note: '', party: '', source: c.voice ? 'voice' : 'manual' });
-    Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, date: null, voice: false, type: 'expense' });
+    Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, date: null, voice: false, type: 'expense', open: false });
     toast(`Đã chuyển ${formatVND(t.amount)} từ ${wallet(t.walletId).name} sang ${wallet(t.toWalletId).name}`);
     render(); return;
   }
@@ -312,7 +507,7 @@ async function composerSave() {
   });
   if (c.catManual && p.note) await learnRule(t);
   S.lastWallet = c.walletId; setMeta('lastWallet', c.walletId);
-  Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, date: null, voice: false, type: 'expense' });
+  Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, date: null, voice: false, type: 'expense', open: false });
   const ct = cat(t.categoryId);
   toast(`Đã ghi ${formatVND(signed(t), true)}${budgetNote(t) || (ct ? ' · ' + ct.name : '')}`);
   render();
@@ -577,7 +772,6 @@ function renderLich(v) {
   const sel = parseDay(S.calSel), selL = toLunar(sel.getDate(), sel.getMonth() + 1, sel.getFullYear());
   const selTx = S.txs.filter((t) => t.date.startsWith(S.calSel));
   v.innerHTML = `
-    <div class="topbar"><span class="spacer"></span><div class="title-center">Lịch</div><button class="pill-btn" id="cal-today" style="width:88px;justify-content:center">Hôm nay</button></div>
     <div class="month-nav"><button id="cal-prev">‹</button><div><div class="m-title">${pad(mo + 1)}/${y}</div><div class="m-sub">Âm lịch: ${l1.day}/${l1.month} – ${l2.day}/${l2.month}</div></div><button id="cal-next">›</button></div>
     <div class="cal"><div class="cal-head"><div>T2</div><div>T3</div><div>T4</div><div>T5</div><div>T6</div><div class="sat">T7</div><div class="sun">CN</div></div><div class="cal-grid">${cells}</div></div>
     <div class="totals"><div><div class="t-label">Thu nhập</div><div class="t-val num pos">${formatVND(inc)}</div></div><div><div class="t-label">Chi tiêu</div><div class="t-val num neg">${formatVND(exp)}</div></div><div><div class="t-label">Tổng</div><div class="t-val num ${inc - exp >= 0 ? 'pos' : 'neg'}">${formatVND(inc - exp)}</div></div></div>
@@ -622,7 +816,6 @@ function renderBaoCao(v) {
   for (const t of exp) if (t.party) byParty.set(t.party, (byParty.get(t.party) || 0) + t.amount);
   const topParty = [...byParty.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   v.innerHTML = `
-    <div class="topbar"><span class="spacer"></span><div class="title-center">Báo cáo</div><span class="spacer"></span></div>
     <div class="month-nav"><button id="rp-prev">‹</button><div><div class="m-title">Tháng ${mo + 1}/${y}</div><div class="m-sub">${tx.length} khoản</div></div><button id="rp-next">›</button></div>
     <div class="stat-row"><div class="stat"><div class="s-label">Thu</div><div class="s-val num pos">${formatShort(sInc)}</div></div><div class="stat"><div class="s-label">Chi</div><div class="s-val num neg">${formatShort(sExp)}</div></div><div class="stat"><div class="s-label">Còn lại</div><div class="s-val num ${sInc - sExp >= 0 ? 'pos' : 'neg'}">${sInc - sExp < 0 ? '−' : ''}${formatShort(sInc - sExp)}</div></div></div>
     ${exp.length ? `
@@ -642,36 +835,6 @@ function renderBaoCao(v) {
 }
 
 // ================= Tab Tài chính =================
-function renderVi(v) {
-  const total = S.wallets.reduce((s, w) => s + walletBalance(w), 0);
-  const savings = S.goals.reduce((s, g) => s + savedOf(g), 0);
-  v.innerHTML = `
-    <div class="topbar"><span class="spacer"></span><div class="title-center">Tài chính</div><button class="pill-btn accent" id="bal-scan" style="width:88px;justify-content:center">${SVG.scan}Quét</button></div>
-    <div class="big-total"><div class="bt-label">Tổng tiền trong ví</div><div class="bt-val num ${total < 0 ? 'neg' : ''}">${formatVND(total)}</div></div>
-    <div class="section-h"><span>Ví và tài khoản</span></div>
-    <div class="card">${S.wallets.map((w) => `<button class="row" data-w="${w.id}"><div class="tx-ic" style="background:${w.color}33">${w.icon}</div><div class="r-main"><div class="r-title">${esc(w.name)}</div><div class="r-sub ${w.balanceSet ? '' : 'warn'}">${w.balanceSet ? `${w.rate ? `Lãi ${String(w.rate).replace('.', ',')}%/năm · ` : ''}${walletTxCount(w)} khoản đã ghi` : 'Chưa nhập số dư, bấm để nhập'}</div></div><div class="r-val num ${walletBalance(w) < 0 ? 'neg' : ''}">${formatVND(walletBalance(w))}</div><span class="chev">›</span></button>`).join('')}
-      <button class="row add" id="w-add">+ Thêm ví / tài khoản</button>
-      ${S.wallets.some((w) => w.rate) ? '' : '<button class="row add" id="w-add-ttt">+ Thêm Túi Thần Tài (ví sinh lời)</button>'}</div>
-    <div class="section-h"><span>Ngân sách tháng ${new Date().getMonth() + 1}</span>${S.budgets.length ? `<span class="num">${formatVND(S.budgets.reduce((a, b) => a + b.limit, 0))}</span>` : ''}</div>
-    <div class="card">${S.budgets.map((b) => budgetRow(b)).join('')}
-      <button class="row add" id="b-add">+ Thêm ngân sách</button></div>
-    <div class="section-h"><span>Khoản định kỳ hằng tháng</span></div>
-    <div class="card">${S.recurring.map(recRow).join('')}
-      <button class="row add" id="r-add">+ Thêm khoản định kỳ</button></div>
-    <div class="section-h"><span>Tiết kiệm</span><span class="num">${formatVND(savings)}</span></div>
-    <div class="card">${S.goals.map((g) => { const sv = savedOf(g); const pct = g.target ? Math.min(100, Math.round((sv / g.target) * 100)) : 0; return `<button class="row" data-g="${g.id}"><div class="tx-ic" style="background:#ff5a8a33">🐷</div><div class="r-main"><div class="r-title">${esc(g.name)}</div><div class="r-sub num">${formatVND(sv)}${g.target ? ' / ' + formatVND(g.target) : ''}</div>${g.target ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ''}</div><span class="chev">›</span></button>`; }).join('')}
-      <button class="row add" id="g-add">+ Thêm mục tiêu tiết kiệm</button></div>`;
-  $$('[data-w]', v).forEach((b) => (b.onclick = () => openWalletSheet(wallet(b.dataset.w))));
-  $('#w-add').onclick = () => openWalletSheet(null);
-  $('#bal-scan').onclick = startBalanceScan;
-  if ($('#w-add-ttt')) $('#w-add-ttt').onclick = () => openWalletSheet(null, { name: 'Túi Thần Tài', icon: '💰', color: '#ffb020', saving: true });
-  $('#r-add').onclick = () => openRecurringSheet(null);
-  $$('[data-rec]', v).forEach((b) => (b.onclick = () => openRecurringSheet(S.recurring.find((r) => r.id === b.dataset.rec))));
-  $('#b-add').onclick = () => openBudgetSheet(null);
-  $$('[data-budget]', v).forEach((b) => (b.onclick = () => openBudgetSheet(S.budgets.find((x) => x.id === b.dataset.budget))));
-  $$('[data-g]', v).forEach((b) => (b.onclick = () => openGoalSheet(S.goals.find((g) => g.id === b.dataset.g))));
-  $('#g-add').onclick = () => openGoalSheet(null);
-}
 
 function moneyInput(id, value, placeholder = '0') {
   return `<input id="${id}" inputmode="numeric" class="num" value="${value ? value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''}" placeholder="${placeholder}">`;
@@ -1137,64 +1300,6 @@ function openBalanceScanSheet(found) {
 }
 
 // ================= Tab Tiện ích =================
-function renderThem(v) {
-  const url = location.origin + location.pathname;
-  v.innerHTML = `
-    <div class="topbar"><span class="spacer"></span><div class="title-center">Tiện ích</div><span class="spacer"></span></div>
-    <div class="section-h"><span>Giao diện</span></div>
-    <div class="card" id="theme-card"></div>
-    <div class="section-h"><span>Ghi bằng Siri</span></div>
-    <div class="card" id="gh-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra kho GitHub…</div></div></div></div>
-    <div class="section-h"><span>Hộp thư Cloudflare (không bắt buộc)</span></div>
-    <p class="note" style="padding:0 4px 10px">Cách cũ, dùng thay cho kho GitHub. Đã chuyển sang GitHub thì bỏ qua phần này.</p>
-    <div class="card" id="siri-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra hộp thư…</div></div></div></div>
-    <div class="section-h"><span>Ghi khoản từ ảnh chuyển khoản</span></div>
-    <div class="card"><p class="note" style="padding-top:16px">Cách 1, trong app: chuyển khoản xong thì chụp màn hình, mở app bấm <b>Quét</b> rồi chọn ảnh vừa chụp. App tự đọc số tiền, người nhận, giờ, nội dung. Lần đầu tải bộ đọc chữ khoảng 5MB, sau đó đọc không cần mạng.</p>
-      <p class="note">Cách 2, phím tắt iPhone (đọc chữ chuẩn hơn): tạo phím tắt "Ghi CK" theo các bước dưới, gán vào chạm 2 lần mặt lưng. Chụp màn hình xong, gõ 2 lần mặt lưng, mở app bấm <b>Dán</b>.</p>
-      <ol class="steps">
-        <li>Mở app <b>Phím tắt</b>, bấm dấu <b>+</b>, đặt tên <b>Ghi CK</b>.</li>
-        <li>Thêm tác vụ <b>Tìm ảnh</b> (Find Photos): thêm bộ lọc <b>Là ảnh chụp màn hình</b>, sắp xếp <b>Ngày tạo · Mới nhất trước</b>, bật <b>Giới hạn 1</b>.</li>
-        <li>Thêm <b>Trích xuất văn bản từ hình ảnh</b> (Extract Text from Image).</li>
-        <li>Thêm <b>Sao chép vào bảng tạm</b> (Copy to Clipboard).</li>
-        <li>Thêm <b>Hiển thị thông báo</b>, gõ: Đã đọc xong, mở Chi Tiêu bấm Dán.</li>
-        <li>Vào <b>Cài đặt → Trợ năng → Cảm ứng → Chạm vào mặt sau → Chạm hai lần</b>, chọn <b>Ghi CK</b>.</li>
-      </ol></div>
-    <div class="section-h"><span>Sao lưu dữ liệu</span></div>
-    <div class="card"><p class="note" style="padding-top:16px">Dữ liệu chỉ nằm trên iPhone này. Xoá icon app khỏi màn hình chính là mất dữ liệu, nên thỉnh thoảng xuất file sao lưu cất vào Tệp hoặc iCloud.</p>
-      <button class="row" id="bk-export"><div class="r-main"><div class="r-title">Xuất file sao lưu</div><div class="r-sub">${S.txs.length} khoản, ${S.wallets.length} ví</div></div><span class="chev">›</span></button>
-      <button class="row" id="bk-import"><div class="r-main"><div class="r-title">Nhập từ file sao lưu</div><div class="r-sub">Ghi đè dữ liệu hiện có</div></div><span class="chev">›</span></button></div>
-    <div class="section-h"><span>Danh mục</span></div>
-    <div class="card"><button class="row" id="cat-add"><div class="r-main"><div class="r-title">Thêm danh mục</div><div class="r-sub">${S.cats.filter((c) => c.type === 'expense').length} mục chi, ${S.cats.filter((c) => c.type === 'income').length} mục thu</div></div><span class="chev">›</span></button>
-      <button class="row" id="rules"><div class="r-main"><div class="r-title">Người nhận đã nhớ danh mục</div><div class="r-sub">${Object.keys(S.rules).length} người</div></div><span class="chev">›</span></button></div>
-    <div class="section-h"><span>Tự ghi bằng SMS Agribank</span></div>
-    <div class="card"><div class="row"><div class="r-main"><div class="r-title">Đang tắt</div><div class="r-sub">Bật được khi bạn đăng ký SMS biến động số dư ở Agribank</div></div></div></div>
-    <div class="section-h"><span>Cài lên màn hình chính</span></div>
-    <div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p></div>
-    <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.7</p>`;
-  renderThemeCard();
-  renderGhCard();
-  renderSiriCard();
-  $('#bk-export').onclick = doExport;
-  $('#bk-import').onclick = () => {
-    const f = $('#file-backup'); f.value = '';
-    f.onchange = async () => {
-      const file = f.files[0]; if (!file) return;
-      try {
-        const data = JSON.parse(await file.text());
-        if (!window.confirm('Nhập file này sẽ thay toàn bộ dữ liệu hiện tại. Tiếp tục?')) return;
-        await importAll(data); await load(); render(); toast('Đã nhập dữ liệu');
-      } catch (e) { toast('File không hợp lệ'); }
-    };
-    f.click();
-  };
-  $('#cat-add').onclick = openCatSheet;
-  $('#rules').onclick = openRulesSheet;
-  $('#wipe').onclick = async () => {
-    if (!window.confirm('Xoá hết mọi khoản, ví và mục tiêu? Không lấy lại được nếu chưa sao lưu.')) return;
-    await wipeAll(); await load(); render(); toast('Đã xoá dữ liệu');
-  };
-}
 
 async function doExport() {
   const data = await exportAll();
@@ -1556,7 +1661,9 @@ async function boot() {
   await load();
   requestPersist();
   $$('.tab').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+  $('#tab-plus').onclick = () => openComposer(false);
   setTab('ghi');
+  if (!(await getMeta('askedName', false))) setTimeout(openNameSheet, 400);
   await runAutomations();
   watchKeyboard();
   // Nhận chữ từ link (?import=...) nếu mở bằng Safari
