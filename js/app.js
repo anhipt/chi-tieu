@@ -1,9 +1,11 @@
 import { db, getMeta, setMeta, uid, exportAll, importAll, wipeAll, requestPersist } from './db.js';
 import { DEFAULT_CATEGORIES, DEFAULT_WALLETS } from './categories.js';
-import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, pad, stripVN } from './parse.js';
+import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, matchRule, pad, stripVN } from './parse.js';
+import { quickPicks, weekSummary, findDup } from './smart.js';
+import { backupNow, autoBackup, peekRemote, restoreFrom } from './backup.js';
 import { toLunar } from './lunar.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
-import { ghPull, ghStatus, ghConnect, ghDisconnect, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
+import { ghPull, ghStatus, ghConnect, ghDisconnect, ghConfig, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
 import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving } from './money.js';
 
@@ -58,6 +60,7 @@ async function load() {
   S.recurring = await getMeta('recurring', []);
   S.lastWallet = await getMeta('lastWallet', 'tien-mat');
   S.userName = await getMeta('userName', '');
+  S.weekSeen = await getMeta('weekSeen', '');
   S.comp.walletId = S.lastWallet;
   sortTx();
 }
@@ -83,7 +86,7 @@ async function learnRule(t) {
   // Xếp luôn các khoản chưa có danh mục của cùng người nhận
   let n = 0;
   for (const x of S.txs) {
-    if (!x.categoryId && x.id !== t.id && x.type === t.type && ruleKey(x.party || x.note || '') === key) {
+    if (!x.categoryId && x.id !== t.id && x.type === t.type && matchRule(x.party || x.note || x.content || '', { [key]: t.categoryId })) {
       x.categoryId = t.categoryId; await db.put('tx', x); n++;
     }
   }
@@ -99,6 +102,17 @@ function toast(msg) {
   const el = $('#toast');
   el.textContent = msg; el.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+let snackTimer;
+/** Thông báo dưới màn hình có một nút (vd Hoàn tác), tự ẩn sau 5 giây. */
+function snack(msg, label, fn) {
+  let el = $('#snack');
+  if (!el) { el = document.createElement('div'); el.id = 'snack'; el.className = 'snack'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.innerHTML = `<span>${esc(msg)}</span><button>${esc(label)}</button>`;
+  requestAnimationFrame(() => el.classList.add('show'));
+  $('button', el).onclick = async () => { clearTimeout(snackTimer); el.classList.remove('show'); await fn(); };
+  clearTimeout(snackTimer); snackTimer = setTimeout(() => el.classList.remove('show'), 5000);
 }
 
 const sheets = [];
@@ -208,6 +222,9 @@ function renderGhi(v) {
   const m = monthStats(), now = new Date();
   const pct = m.bTotal ? m.bSpent / m.bTotal : 0;
   const daySum = sumDay(todayTx);
+  const picks = quickPicks(S.txs, now).filter((g) => wallet(g.walletId) && cat(g.categoryId));
+  const wk = weekSummary(S.txs, now);
+  const showWk = wk && S.weekSeen !== wk.weekKey && (wk.total || wk.prevTotal);
   v.innerHTML = `
     <div class="hdr"><div class="hello"><span>${WD[now.getDay()]}, ${now.getDate()}/${now.getMonth() + 1}</span><b>${esc(greeting())}</b></div><button class="avatar" id="btn-name" aria-label="Tên của bạn">${esc(initial())}</button></div>
     <button class="hero" id="hero"><div class="hero-main"><div class="h-l">${VN_MONTH(now)} đã chi</div><div class="h-v num">${formatVND(m.out)}</div>
@@ -218,12 +235,16 @@ function renderGhi(v) {
       <button class="act" id="act-voice"><i style="background:rgba(61,220,151,.16)">🎙</i>Nói</button>
       <button class="act" id="act-scan"><i style="background:rgba(59,140,255,.16)">🧾</i>Quét ảnh</button>
       <button class="act" id="act-paste"><i style="background:rgba(255,176,32,.16)">📋</i>Dán chữ</button></div>
+    ${picks.length ? `<div class="sh"><span>Ghi một chạm</span></div><div class="quick">${picks.map((g, i) => { const c = cat(g.categoryId); return `<button class="qk" data-qk="${i}"><i style="background:${c.color}2e">${c.icon}</i><span><b>${esc(g.note || c.name)}</b><em class="num">${formatShort(g.amount)} · ${esc(wallet(g.walletId).name)}</em></span></button>`; }).join('')}</div>` : ''}
+    ${showWk ? weekCard(wk) : ''}
     ${showInstall ? `<button class="banner info" id="b-install"><span>📲</span><span class="grow">Cài app: bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"</span><span id="b-install-x">✕</span></button>` : ''}
     ${review.length ? `<button class="banner" id="b-review"><span>⚠️</span><span class="grow">${review.length} khoản cần xem lại</span><span>›</span></button>` : ''}
     <div class="sh"><span>Hôm nay</span><span class="num ${daySum < 0 ? 'neg' : daySum > 0 ? 'pos' : 'muted'}">${formatVND(daySum, daySum !== 0)}</span></div>
     <div class="card">${todayTx.length ? todayTx.map(txRow).join('') : `<div class="empty">Chưa ghi khoản nào hôm nay.<br>Bấm <b>+</b> rồi gõ <b>50 ăn trưa</b>, hoặc <b>Quét ảnh</b> chuyển khoản.</div>`}</div>
     ${recent.length ? `<div class="sh"><span>Gần đây</span><button class="link" id="see-all">Xem sổ ›</button></div><div class="card">${recent.map(txRow).join('')}</div>` : ''}`;
   bindTxRows(v);
+  $$('[data-qk]', v).forEach((b) => (b.onclick = () => quickSave(picks[+b.dataset.qk])));
+  if ($('#wk-x', v)) $('#wk-x', v).onclick = async () => { S.weekSeen = wk.weekKey; await setMeta('weekSeen', wk.weekKey); render(); };
   $('#act-type').onclick = () => openComposer(false);
   $('#act-voice').addEventListener('pointerdown', (e) => { e.preventDefault(); openComposer(true); });
   $('#act-scan').onclick = startScan;
@@ -233,6 +254,32 @@ function renderGhi(v) {
   if ($('#see-all')) $('#see-all').onclick = () => setTab('so');
   if (review.length) $('#b-review').onclick = openReview;
   if (showInstall) $('#b-install').onclick = (e) => { if (e.target.id === 'b-install-x') { localStorage.setItem('hideInstall', '1'); render(); } else setTab('them'); };
+}
+
+async function quickSave(g) {
+  const c = cat(g.categoryId);
+  const t = await saveTx({ type: 'expense', amount: g.amount, categoryId: g.categoryId, walletId: g.walletId, date: toLocalISO(new Date()), note: g.note, party: '', source: 'quick' });
+  render();
+  snack(`Đã ghi ${g.note || c.name} ${formatVND(g.amount)}${budgetNote(t)}`, 'Hoàn tác', async () => { await deleteTx(t.id); render(); toast('Đã bỏ khoản vừa ghi'); });
+}
+
+function weekCard(wk) {
+  const ct = wk.top && cat(wk.top.categoryId);
+  const top = wk.top ? `${ct ? ct.icon + ' ' + esc(ct.name) : 'Chưa có danh mục'} <b class="num">${formatVND(wk.top.amount)}</b>` : 'Chưa chi khoản nào';
+  let cmp;
+  if (!wk.prevTotal) cmp = `Tổng <b class="num">${formatVND(wk.total)}</b>, cùng kỳ tuần trước chưa ghi khoản nào`;
+  else {
+    const d = Math.round(((wk.total - wk.prevTotal) / wk.prevTotal) * 100);
+    cmp = `Tổng <b class="num">${formatVND(wk.total)}</b>, ${d === 0 ? 'bằng' : d > 0 ? `nhiều hơn <b class="neg">${d}%</b> so với` : `ít hơn <b class="pos">${-d}%</b> so với`} cùng kỳ tuần trước`;
+  }
+  const bs = S.budgets.map((b) => ({ b, i: budgetInfo(b), c: cat(b.catId) })).filter((x) => x.c && x.i.level !== 'ok').sort((a, b) => b.i.pct - a.i.pct);
+  const bud = !S.budgets.length ? 'Chưa đặt ngân sách tháng'
+    : bs.length ? bs.slice(0, 2).map((x) => `${x.c.icon} ${esc(x.c.name)} <b class="${x.i.level === 'over' ? 'neg' : 'warn'}">${x.i.level === 'over' ? 'đã vượt' : 'đã dùng ' + Math.round(x.i.pct * 100) + '%'}</b>`).join(', ')
+    : 'Chưa mục nào sắp vượt ngân sách tháng';
+  const s0 = wk.start.split('-'), e0 = wk.end.split('-');
+  const endD = new Date(+e0[0], +e0[1] - 1, +e0[2] - 1);
+  return `<div class="sh"><span>${wk.label} <small class="muted">${+s0[2]}/${+s0[1]} – ${endD.getDate()}/${endD.getMonth() + 1}</small></span><button class="link" id="wk-x" aria-label="Ẩn tóm tắt tuần">Ẩn</button></div>
+    <div class="card week"><div class="wk-row"><i>🏷</i><span>Chi nhiều nhất: ${top}</span></div><div class="wk-row"><i>📊</i><span>${cmp}</span></div><div class="wk-row"><i>🎯</i><span>${bud}</span></div></div>`;
 }
 
 // Ô ghi nhanh chỉ hiện khi bấm +, Gõ nhanh hoặc Nói. Bàn phím phải bật trong cùng cú bấm nên render rồi focus ngay.
@@ -329,12 +376,14 @@ function renderThem(v) {
     ['backup', '⇪', 'Sao lưu', `${S.txs.length} khoản`, 'rgba(100,210,255,.16)'],
     ['install', '📲', 'Cài lên iPhone', 'Màn hình chính', 'rgba(255,122,69,.16)'],
     ['rec', '↻', 'Khoản định kỳ', `${S.recurring.length} khoản`, 'rgba(167,139,250,.16)'],
+    ['backtap', '👆', 'Gõ mặt lưng', 'Ghi không cần mở app', 'rgba(61,220,151,.16)'],
+    ['remind', '🔔', 'Nhắc 9 giờ tối', 'Phím tắt tự động', 'rgba(255,176,32,.16)'],
   ];
   v.innerHTML = `
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.0.1</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.1</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -349,26 +398,51 @@ function renderThem(v) {
     scan: () => openSheet({ title: 'Quét ảnh', left: 'Xong',
       body: `<div class="card"><p class="note" style="padding-top:16px">Ảnh chuyển khoản: chuyển khoản xong thì chụp màn hình, ở Tổng quan bấm <b>Quét ảnh</b> rồi chọn ảnh. App tự đọc số tiền, người nhận, giờ, nội dung.</p>
         <p class="note">Ảnh số dư: ở Tài chính bấm <b>Quét số dư</b>, chọn ảnh màn hình số dư MoMo hoặc ngân hàng. App điền số dư từng ví để bạn xem lại.</p>
-        <p class="note">Phím tắt iPhone (đọc chữ chuẩn hơn): tạo phím tắt "Ghi CK", gán vào chạm 2 lần mặt lưng. Chụp màn hình xong, gõ 2 lần mặt lưng, mở app bấm <b>Dán chữ</b>.</p>
+        <p class="note">Nhiều ảnh một lúc: bấm <b>Quét ảnh</b>, chọn nhiều ảnh. App đọc lần lượt, cho xem lại rồi lưu một lượt, khoản trùng bỏ chọn sẵn.</p>
+        <p class="note">Phím tắt iPhone (đọc chữ chuẩn hơn): tạo phím tắt "Ghi CK", gán vào chạm 3 lần mặt lưng. Chụp màn hình xong, gõ 3 lần mặt lưng, mở app bấm <b>Dán chữ</b>.</p>
         <ol class="steps">
           <li>Mở app <b>Phím tắt</b>, bấm dấu <b>+</b>, đặt tên <b>Ghi CK</b>.</li>
           <li>Thêm tác vụ <b>Tìm ảnh</b> (Find Photos): thêm bộ lọc <b>Là ảnh chụp màn hình</b>, sắp xếp <b>Ngày tạo · Mới nhất trước</b>, bật <b>Giới hạn 1</b>.</li>
           <li>Thêm <b>Trích xuất văn bản từ hình ảnh</b> (Extract Text from Image).</li>
           <li>Thêm <b>Sao chép vào bảng tạm</b> (Copy to Clipboard).</li>
           <li>Thêm <b>Hiển thị thông báo</b>, gõ: Đã đọc xong, mở Chi Tiêu bấm Dán chữ.</li>
-          <li>Vào <b>Cài đặt → Trợ năng → Cảm ứng → Chạm vào mặt sau → Chạm hai lần</b>, chọn <b>Ghi CK</b>.</li>
+          <li>Vào <b>Cài đặt → Trợ năng → Cảm ứng → Chạm vào mặt sau → Chạm ba lần</b>, chọn <b>Ghi CK</b>. Chạm hai lần để dành cho Ghi chi.</li>
         </ol></div>
         <div class="section-h"><span>Tự ghi bằng SMS Agribank</span></div>
         <div class="card"><div class="row"><div class="r-main"><div class="r-title">Đang tắt</div><div class="r-sub">Bật được khi bạn đăng ký SMS biến động số dư ở Agribank</div></div></div></div>` }),
     cats: () => openSheet({ title: 'Danh mục', left: 'Xong',
       body: `<div class="card"><button class="row" id="cat-add"><div class="r-main"><div class="r-title">Thêm danh mục</div><div class="r-sub">${S.cats.filter((c) => c.type === 'expense').length} mục chi, ${S.cats.filter((c) => c.type === 'income').length} mục thu</div></div><span class="chev">›</span></button>
-        <button class="row" id="rules"><div class="r-main"><div class="r-title">Người nhận đã nhớ danh mục</div><div class="r-sub">${Object.keys(S.rules).length} người</div></div><span class="chev">›</span></button></div>`,
+        <button class="row" id="rules"><div class="r-main"><div class="r-title">Đã nhớ danh mục</div><div class="r-sub">${Object.keys(S.rules).length} nội dung, người nhận</div></div><span class="chev">›</span></button></div>`,
       onMount(el) { $('#cat-add', el).onclick = openCatSheet; $('#rules', el).onclick = openRulesSheet; } }),
+    backtap: () => openSheet({ title: 'Gõ mặt lưng', left: 'Xong',
+      body: `<div class="card"><p class="note" style="padding-top:16px">Gõ 2 cái vào mặt lưng iPhone là Siri hỏi khoản chi, không cần mở app hay gọi "Hey Siri".</p>
+        <ol class="steps">
+          <li>Làm phím tắt <b>Ghi chi</b> trước: Tiện ích → <b>Ghi bằng Siri</b>.</li>
+          <li>Mở <b>Cài đặt → Trợ năng → Cảm ứng → Chạm vào mặt sau</b>.</li>
+          <li>Chọn <b>Chạm hai lần</b>, kéo xuống mục Phím tắt, chọn <b>Ghi chi</b>.</li>
+          <li>Thử: gõ 2 cái vào lưng máy, nói <b>"25k cà phê"</b>. Mở app là khoản đó vào sổ.</li>
+        </ol>
+        <p class="note">Chạm ba lần có thể gán cho phím tắt <b>Ghi CK</b> để đọc ảnh chụp màn hình chuyển khoản.</p></div>
+        <button class="primary" id="bt-siri" style="margin-top:14px">Mở cài đặt Ghi bằng Siri</button>`,
+      onMount(el, api) { $('#bt-siri', el).onclick = () => { api.close(); tools.siri(); }; } }),
+    remind: () => openSheet({ title: 'Nhắc ghi buổi tối', left: 'Xong',
+      body: `<div class="card"><p class="note" style="padding-top:16px">iPhone tự nhắc mỗi tối bằng app Phím tắt, không cần mở Chi Tiêu.</p>
+        <ol class="steps">
+          <li>Mở app <b>Phím tắt</b>, chọn tab <b>Tự động hoá</b>, bấm <b>+</b>.</li>
+          <li>Chọn <b>Thời gian trong ngày</b>: <b>21:00</b>, Lặp lại <b>Hằng ngày</b>, chọn <b>Chạy ngay lập tức</b>, bấm <b>Tiếp</b>.</li>
+          <li>Chọn <b>Tự động hoá trống mới</b>, thêm tác vụ <b>Hiển thị thông báo</b>, gõ: <b>Ghi chi tiêu hôm nay nha</b>.</li>
+          <li>Muốn nói luôn thì thay bằng tác vụ <b>Chạy phím tắt</b> → chọn <b>Ghi chi</b>. Tới 9 giờ, Siri hỏi khoản chi.</li>
+          <li>Bấm <b>Xong</b>.</li>
+        </ol>
+        <p class="note">Tóm tắt tuần hiện ở Tổng quan vào thứ 7, Chủ nhật (tuần này) và thứ 2 (tuần trước): chi nhiều nhất vào đâu, so với tuần trước, mục nào sắp vượt ngân sách.</p></div>` }),
     backup: () => openSheet({ title: 'Sao lưu dữ liệu', left: 'Xong',
-      body: `<div class="card"><p class="note" style="padding-top:16px">Dữ liệu chỉ nằm trên iPhone này. Xoá icon app khỏi màn hình chính là mất dữ liệu, nên thỉnh thoảng xuất file sao lưu cất vào Tệp hoặc iCloud. File sao lưu không chứa mã GitHub.</p>
+      body: `<div class="section-h" style="margin-top:0"><span>Tự sao lưu lên GitHub</span></div><div class="card" id="cloud-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra…</div></div></div></div>
+        <div class="section-h"><span>File trên máy</span></div>
+        <div class="card"><p class="note" style="padding-top:16px">Xuất file cất vào Tệp hoặc iCloud. File sao lưu không chứa mã GitHub.</p>
         <button class="row" id="bk-export"><div class="r-main"><div class="r-title">Xuất file sao lưu</div><div class="r-sub">${S.txs.length} khoản, ${S.wallets.length} ví</div></div><span class="chev">›</span></button>
         <button class="row" id="bk-import"><div class="r-main"><div class="r-title">Nhập từ file sao lưu</div><div class="r-sub">Ghi đè dữ liệu hiện có</div></div><span class="chev">›</span></button></div>`,
       onMount(el, api) {
+        renderCloudCard(api);
         $('#bk-export', el).onclick = doExport;
         $('#bk-import', el).onclick = () => {
           const f = $('#file-backup'); f.value = '';
@@ -582,9 +656,11 @@ function stopDictate() {
 // ================= Nhập từ ảnh / chữ dán =================
 function startScan() {
   const f = $('#file-scan');
-  f.value = '';
+  f.value = ''; f.multiple = true;
   f.onchange = async () => {
-    const file = f.files[0]; if (!file) return;
+    const files = [...(f.files || [])];
+    if (files.length > 1) return batchScan(files);
+    const file = files[0]; if (!file) return;
     const prog = openSheet({ title: 'Đang đọc ảnh', left: 'Huỷ', body: `<div class="progress-ocr"><div class="spinner"></div><div id="ocr-msg">Đang mở bộ đọc chữ…</div></div>` });
     let cancelled = false; const origClose = prog.close; prog.close = () => { cancelled = true; origClose(); };
     try {
@@ -610,6 +686,91 @@ function startScan() {
     }
   };
   f.click();
+}
+
+function draftFromText(text, source) {
+  const opts = { categories: S.cats, rules: S.rules };
+  const p = parseAgribankSms(text, opts) || parseReceipt(text, opts);
+  if (!p.ok) return null;
+  return {
+    type: p.type, amount: p.amount, categoryId: p.categoryId, walletId: p.wallet || 'agribank',
+    date: p.date, note: '', party: p.party, partyAccount: p.partyAccount, partyBank: p.partyBank,
+    content: p.content, txRef: p.txRef, fee: p.fee, source, raw: text,
+  };
+}
+
+/** Chọn nhiều ảnh: đọc lần lượt, xem lại một lượt, khoản trùng để sẵn ở trạng thái bỏ qua. */
+async function batchScan(files) {
+  let cancelled = false;
+  const prog = openSheet({ title: 'Đang đọc ảnh', left: 'Huỷ', body: `<div class="progress-ocr"><div class="spinner"></div><div id="ocr-msg">Đang mở bộ đọc chữ…</div></div>`, onClose() { cancelled = true; } });
+  const items = [];
+  try {
+    const { ocrImage, ocrImageStrips } = await import('./scan.js');
+    for (let i = 0; i < files.length; i++) {
+      if (cancelled) return;
+      const msg = $('#ocr-msg', prog.el); if (msg) msg.textContent = `Đang đọc ảnh ${i + 1}/${files.length}…`;
+      let text = '';
+      try {
+        text = await ocrImage(files[i]);
+        if (!draftFromText(text, 'scan')) { const t2 = await ocrImageStrips(files[i]); if (draftFromText(t2, 'scan')) text = t2; }
+      } catch (e) { text = ''; }
+      const d = draftFromText(text, 'scan');
+      const item = { n: i + 1, d, on: false, why: '' };
+      if (!d) item.why = 'Không thấy số tiền';
+      else {
+        const dupOld = findDup(d, S.txs);
+        const dupNew = findDup(d, items.filter((x) => x.d && !x.why).map((x) => x.d));
+        if (dupOld) item.why = 'Trùng khoản đã ghi';
+        else if (dupNew) item.why = 'Trùng ảnh khác trong lượt này';
+        else item.on = true;
+      }
+      items.push(item);
+    }
+  } catch (e) { prog.close(); toast('Không đọc được ảnh: ' + (e.message || e)); return; }
+  if (cancelled) return;
+  prog.close();
+  openBatchSheet(items);
+}
+
+function openBatchSheet(items) {
+  const count = () => items.filter((x) => x.on && !x.saved).length;
+  const row = (x, i) => {
+    if (!x.d) return `<div class="row bt off"><span class="bt-check none">!</span><div class="r-main"><div class="r-title">Ảnh ${x.n}</div><div class="r-sub warn">${x.why}</div></div></div>`;
+    const d = x.d, c = cat(d.categoryId), w = wallet(d.walletId);
+    const name = d.party || d.content || (c ? c.name : 'Chuyển khoản');
+    const sub = `${d.date.slice(11, 16)} ${d.date.slice(8, 10)}/${d.date.slice(5, 7)} · ${w ? esc(w.name) : ''}${c ? ' · ' + esc(c.name) : ' · chưa có danh mục'}`;
+    return `<div class="row bt ${x.saved ? 'done' : x.on ? '' : 'off'}" data-bi="${i}"><button class="bt-check" data-bt="${i}" aria-label="Chọn">${x.saved ? '✓' : x.on ? '✓' : ''}</button>
+      <div class="r-main" data-be="${i}"><div class="r-title">${esc(name)}</div><div class="r-sub ${x.why ? 'warn' : ''}">${x.saved ? 'Đã lưu' : x.why ? x.why : sub}</div></div>
+      <div class="num ${d.type === 'income' ? 'pos' : ''}" style="font-weight:700" data-be="${i}">${formatVND(d.type === 'income' ? d.amount : -d.amount, true)}</div></div>`;
+  };
+  openSheet({
+    title: `${items.length} ảnh`, left: 'Huỷ', right: `Lưu ${count()}`,
+    body: `<p class="note" style="padding:0 4px 10px">Bấm ô tròn để chọn hoặc bỏ. Bấm vào khoản để sửa trước khi lưu. Khoản trùng đã bỏ chọn sẵn.</p><div class="card" id="bt-list">${items.map(row).join('')}</div>`,
+    onMount(el, api) {
+      const paint = () => {
+        $('#bt-list', el).innerHTML = items.map(row).join('');
+        const rb = $('.sh-right', api.el);
+        if (rb) rb.textContent = `Lưu ${count()}`;
+        bind();
+      };
+      const bind = () => {
+        $$('[data-bt]', el).forEach((b) => (b.onclick = () => { const x = items[+b.dataset.bt]; if (x.saved) return; x.on = !x.on; paint(); }));
+        $$('[data-be]', el).forEach((b) => (b.onclick = () => {
+          const x = items[+b.dataset.be]; if (x.saved) return;
+          openTxSheet(x.d, { isNew: true, confirm: true, dup: x.why ? findDup(x.d, S.txs) : null, afterSave() { x.saved = true; x.on = false; paint(); } });
+        }));
+      };
+      bind();
+    },
+    async onRight(api) {
+      const list = items.filter((x) => x.on && !x.saved);
+      if (!list.length) { api.close(); return; }
+      for (const x of list) { await saveTx({ ...x.d }); x.saved = true; }
+      api.close(); render();
+      const noCat = list.filter((x) => !x.d.categoryId && x.d.type !== 'transfer').length;
+      toast(`Đã ghi ${list.length} khoản${noCat ? `, ${noCat} khoản cần chọn danh mục` : ''}`);
+    },
+  });
 }
 
 async function startPaste() {
@@ -640,7 +801,7 @@ function handleImportText(text, source) {
     date: p.date, note: '', party: p.party, partyAccount: p.partyAccount, partyBank: p.partyBank,
     content: p.content, txRef: p.txRef, fee: p.fee, source, raw: text,
   };
-  const dup = S.txs.find((t) => (draft.txRef && t.txRef === draft.txRef) || (t.amount === draft.amount && t.date === draft.date && t.type === draft.type));
+  const dup = findDup(draft, S.txs);
   openTxSheet(draft, { isNew: true, confirm: true, dup });
 }
 
@@ -731,7 +892,7 @@ function openTxSheet(t, { isNew = false, confirm = false, dup = null, afterSave 
       if (saved.type !== 'transfer' && saved.categoryId && (catChanged || confirm) && (saved.party || (!isNew && saved.note))) n = await learnRule(saved);
       api.close();
       if (saved.type === 'transfer') { toast(`Đã lưu chuyển ${formatVND(saved.amount)} sang ${wallet(saved.toWalletId).name}`); render(); afterSave && afterSave(); return; }
-      toast((n ? `Đã lưu, xếp luôn ${n} khoản cùng người nhận` : confirm ? `Đã ghi ${formatVND(signed(saved), true)}` : 'Đã lưu') + budgetNote(saved));
+      toast((n ? `Đã lưu, xếp luôn ${n} khoản giống vậy` : confirm ? `Đã ghi ${formatVND(signed(saved), true)}` : 'Đã lưu') + budgetNote(saved));
       render(); afterSave && afterSave();
     },
   });
@@ -1162,7 +1323,7 @@ function openReconcileSheet(w) {
 
 // ---------- Quét ảnh màn hình số dư (Trung Tâm Tài Chính của MoMo) ----------
 function startBalanceScan() {
-  const f = $('#file-scan'); f.value = '';
+  const f = $('#file-scan'); f.value = ''; f.multiple = false;
   f.onchange = async () => {
     const file = f.files[0]; if (!file) return;
     const prog = openSheet({ title: 'Đang đọc ảnh', left: 'Huỷ', body: `<div class="progress-ocr"><div class="spinner"></div><div id="ocr-msg">Đang mở bộ đọc chữ…</div></div>` });
@@ -1335,7 +1496,7 @@ function openRulesSheet() {
   const entries = Object.entries(S.rules);
   openSheet({
     title: 'Đã nhớ danh mục', left: 'Đóng',
-    body: entries.length ? `<div class="card">${entries.map(([k, id]) => { const c = cat(id); return `<div class="row"><div class="r-main"><div class="r-title" style="font-weight:500;text-transform:uppercase;font-size:14px">${esc(k)}</div><div class="r-sub">${c ? c.icon + ' ' + esc(c.name) : ''}</div></div><button class="pill-btn" data-rm="${esc(k)}">Bỏ</button></div>`; }).join('')}</div>` : '<div class="empty">Chưa nhớ ai. Chọn danh mục cho một khoản chuyển khoản là app nhớ người nhận đó.</div>',
+    body: entries.length ? `<div class="card">${entries.map(([k, id]) => { const c = cat(id); return `<div class="row"><div class="r-main"><div class="r-title" style="font-weight:500;text-transform:uppercase;font-size:14px">${esc(k)}</div><div class="r-sub">${c ? c.icon + ' ' + esc(c.name) : ''}</div></div><button class="pill-btn" data-rm="${esc(k)}">Bỏ</button></div>`; }).join('')}</div>` : '<div class="empty">Chưa nhớ gì. Sửa danh mục của một khoản là app nhớ nội dung hoặc người nhận đó, lần sau tự xếp đúng.</div>',
     onMount(el, api) { $$('[data-rm]', el).forEach((b) => (b.onclick = async () => { delete S.rules[b.dataset.rm]; await setMeta('rules', S.rules); b.closest('.row').remove(); })); },
   });
 }
@@ -1507,7 +1668,7 @@ async function renderGhCard() {
         <li>Mở <a href="https://github.com/new" target="_blank" rel="noopener" style="color:var(--accent)">trang tạo kho GitHub</a>. <b>Repository name</b>: ${DEFAULT_REPO_NAME}, chọn <b>Private</b>, bấm <b>Create repository</b>. Đã có kho thì bỏ qua.</li>
         <li>Mở <a href="${tokenUrl}" target="_blank" rel="noopener" style="color:var(--accent)">trang tạo mã GitHub</a>. <b>Token name</b>: chi-tieu-inbox. <b>Expiration</b>: chọn thời hạn dài nhất.</li>
         <li><b>Repository access</b>: Only select repositories → chọn kho vừa tạo.</li>
-        <li><b>Permissions</b> → Repository permissions → <b>Issues</b>: Read and write.</li>
+        <li><b>Permissions</b> → Repository permissions → <b>Issues</b>: Read and write, <b>Contents</b>: Read and write (để tự sao lưu).</li>
         <li>Bấm <b>Generate token</b>, rồi <b>Copy</b> mã (bắt đầu bằng github_pat_).</li>
       </ol>
       <div class="field gh-repo"><label>Kho</label><input id="gh-repo" placeholder="tự nhận ${DEFAULT_REPO_NAME}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(st.repo || '')}"></div>
@@ -1564,6 +1725,53 @@ async function renderGhCard() {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép'); } catch (e) { window.prompt('Chép thủ công:', b.dataset.copy); }
   }));
   $('#gh-off').onclick = async () => { if (!window.confirm('Ngắt kết nối và xoá mã GitHub trên máy này?')) return; await ghDisconnect(); renderGhCard(); };
+}
+
+// ---------- Sao lưu lên kho GitHub riêng tư ----------
+function fmtWhen(iso) { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())} ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`; }
+async function renderCloudCard(sheetApi) {
+  const box = $('#cloud-card'); if (!box) return;
+  const { token, repo } = await ghConfig();
+  const last = await getMeta('lastBackup', null);
+  const lastErr = await getMeta('lastBackupErr', null);
+  if (!$('#cloud-card')) return;
+  if (!token) {
+    box.innerHTML = `<p class="note" style="padding-top:16px">Kết nối GitHub ở <b>Ghi bằng Siri</b> trước. Sau đó mỗi ngày app tự sao lưu vào kho riêng tư đó, mất máy vẫn lấy lại được sổ.</p>
+      <button class="row" id="cl-siri"><div class="r-main"><div class="r-title" style="color:var(--accent)">Kết nối GitHub</div></div><span class="chev">›</span></button>`;
+    $('#cl-siri').onclick = () => { $$('[data-tool=siri]')[0]?.click(); };
+    return;
+  }
+  const permSteps = `<ol class="steps"><li>Mở <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener" style="color:var(--accent)">trang mã GitHub</a>, bấm vào mã <b>chi-tieu-inbox</b>.</li>
+    <li>Bấm <b>Edit</b>. Mục Repository permissions, <b>Contents</b> chọn <b>Read and write</b>.</li><li>Bấm <b>Update</b>. Mã giữ nguyên, không cần dán lại. Quay lại đây bấm <b>Sao lưu ngay</b>.</li></ol>`;
+  const errHtml = lastErr ? `<p class="note warn-note">${esc(lastErr.message || '')}</p>${lastErr.code === 'no_perm' ? permSteps : ''}` : '';
+  box.innerHTML = `<div class="row"><div class="r-main"><div class="r-title">Tự sao lưu mỗi ngày</div>
+      <div class="r-sub wrap">Kho riêng tư ${esc(repo)}</div><div class="r-sub wrap">${last ? `Lần gần nhất ${fmtWhen(last.at)}, ${last.count} khoản` : 'Chưa sao lưu lần nào'}</div></div></div>
+    ${!last && !lastErr ? `<p class="note">Mã GitHub cần thêm quyền ghi file:</p>${permSteps}` : errHtml}
+    <p class="note warn-note gh-err" id="cl-err" hidden></p>
+    <button class="row" id="cl-now"><div class="r-main"><div class="r-title" style="color:var(--accent)">Sao lưu ngay</div></div><span class="chev">›</span></button>
+    <button class="row" id="cl-restore"><div class="r-main"><div class="r-title">Khôi phục từ bản sao lưu</div><div class="r-sub">Dùng khi đổi máy hoặc lỡ xoá app</div></div><span class="chev">›</span></button>`;
+  const showErr = (e) => { const el = $('#cl-err'); if (el) { el.textContent = e.message || String(e); el.hidden = false; } };
+  const busy = (on) => { $$('#cl-now, #cl-restore').forEach((b) => (b.disabled = on)); };
+  $('#cl-now').onclick = async () => {
+    busy(true);
+    try { const r = await backupNow(); toast(`Đã sao lưu ${r.count} khoản`); renderCloudCard(sheetApi); }
+    catch (e) {
+      if (e.code === 'remote_bigger' && window.confirm(e.message + '. Vẫn ghi đè bản trên kho?')) {
+        try { const r = await backupNow({ force: true }); toast(`Đã sao lưu ${r.count} khoản`); renderCloudCard(sheetApi); return; } catch (e2) { e = e2; }
+      }
+      busy(false); showErr(e);
+    }
+  };
+  $('#cl-restore').onclick = async () => {
+    busy(true);
+    try {
+      const r = await peekRemote();
+      busy(false);
+      if (!r) { showErr({ message: 'Kho chưa có bản sao lưu nào' }); return; }
+      if (!window.confirm(`Bản sao lưu lúc ${fmtWhen(r.at)} có ${r.count} khoản. Khôi phục sẽ thay toàn bộ dữ liệu trên máy này (đang có ${S.txs.length} khoản). Tiếp tục?`)) return;
+      await restoreFrom(r.data); await load(); sheetApi && sheetApi.close(); render(); toast(`Đã khôi phục ${r.count} khoản`);
+    } catch (e) { busy(false); showErr(e); }
+  };
 }
 
 // ---------- Giao diện ----------
@@ -1672,8 +1880,9 @@ async function boot() {
   if (imp) { history.replaceState(null, '', location.pathname); handleImportText(imp, 'shortcut'); }
   if (params.get('scan') === '1') startScan();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); runAutomations().then(pullInbox); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); runAutomations().then(pullInbox).then(autoBackup); } });
   pullInbox();
   setInterval(pullInbox, 60000);
+  setTimeout(autoBackup, 4000);
 }
 boot().catch((e) => { document.body.innerHTML = `<p style="padding:40px 20px;color:#fff">Lỗi khởi động: ${esc(e.message)}</p>`; });

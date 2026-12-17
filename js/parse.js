@@ -79,9 +79,28 @@ function kwRegexes(cat) {
 }
 export function ruleKey(s) { return norm(s).replace(/[^a-z0-9 ]/g, '').trim(); }
 
+/**
+ * Danh mục người dùng đã tự sửa trước đây. Khớp nguyên câu, hoặc khi câu mới chứa trọn cụm đã nhớ
+ * (vd đã nhớ "ca phe" thì "ca phe sang voi nam" cũng vào mục đó). Cụm dài hơn thắng.
+ */
+export function matchRule(text, rules = {}, type = null, categories = null) {
+  const key = ruleKey(text).replace(/\s+/g, ' ');
+  if (!key) return null;
+  const okType = (id) => !type || !categories || (categories.find((c) => c.id === id) || {}).type === type;
+  for (const [k, id] of Object.entries(rules)) if (k.replace(/\s+/g, ' ') === key && okType(id)) return id;
+  const hay = ` ${key} `;
+  let best = null, bestLen = 0;
+  for (const [k0, id] of Object.entries(rules)) {
+    const k = k0.replace(/\s+/g, ' ').trim();
+    if (k.length < 3 || k.length <= bestLen || /^\d+$/.test(k)) continue;
+    if (hay.includes(` ${k} `) && okType(id)) { best = id; bestLen = k.length; }
+  }
+  return best;
+}
+
 export function guessCategory(text, type, { categories = DEFAULT_CATEGORIES, rules = {} } = {}) {
-  const key = ruleKey(text);
-  if (key && rules[key]) return rules[key];
+  const ruled = matchRule(text, rules, type, categories);
+  if (ruled) return ruled;
   const t = norm(text);
   let best = null, bestLen = 0;
   for (const c of categories) {
@@ -287,7 +306,7 @@ export function parseReceipt(text, opts = {}) {
 
   let categoryId = null;
   const rules = opts.rules || {};
-  if (party && rules[ruleKey(party)]) categoryId = rules[ruleKey(party)];
+  if (party) categoryId = matchRule(party, rules, type, opts.categories || DEFAULT_CATEGORIES);
   if (!categoryId) {
     const guess = guessCategory(`${party} ${service} ${content}`, type, opts);
     if (guess) categoryId = guess;

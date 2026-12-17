@@ -4,7 +4,7 @@ const DB_NAME = 'chitieu';
 const VERSION = 1;
 const STORES = ['tx', 'wallets', 'goals', 'categories', 'meta'];
 const SECRET_KEYS = ['ghToken', 'inboxKey'];
-const DEVICE_KEYS = ['ghToken', 'ghRepo', 'inboxUrl', 'inboxKey'];
+const DEVICE_KEYS = ['ghToken', 'ghRepo', 'inboxUrl', 'inboxKey', 'lastBackup', 'lastBackupErr'];
 let dbp;
 
 function open() {

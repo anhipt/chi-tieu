@@ -1,6 +1,9 @@
 // Chạy: node tests/parse.test.mjs
 import { parseQuick, parseReceipt, parseAgribankSms, moneyFrom, formatShort } from '../js/parse.js';
 import { toLunar } from '../js/lunar.js';
+import { matchRule } from '../js/parse.js';
+import { quickPicks, weekSummary, findDup } from '../js/smart.js';
+import { DEFAULT_CATEGORIES } from '../js/categories.js';
 import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved } from '../js/money.js';
 
 let fail = 0, pass = 0;
@@ -238,5 +241,26 @@ eq('gửi ống heo, ví mặc định', sv('gửi 200k ống heo'), [200000, 'g
 eq('không phải quỹ', [sv('50 ăn trưa'), sv('chuyển 2tr từ momo sang agribank')], [null, null]);
 eq('quỹ cũ giữ số đã có, cộng trừ theo lần bỏ/rút', goalSaved(GL[0], [{ type: 'saving', goalId: 'g1', dir: 'in', amount: 500000 }, { type: 'saving', goalId: 'g1', dir: 'out', amount: 100000 }]), 700000);
 eq('bỏ vào quỹ trừ ví', balanceOf({ id: 'momo', opening: 1000000 }, [{ type: 'saving', walletId: 'momo', goalId: 'g1', dir: 'in', amount: 300000, date: '2026-12-17T10:00' }, { type: 'saving', walletId: 'momo', goalId: 'g1', dir: 'out', amount: 100000, date: '2026-12-17T11:00' }]), 800000);
+// --- Bản 2.1: tự nhớ danh mục, ghi một chạm, tóm tắt tuần, khoản trùng ---
+const RL = { 'ca phe': 'cafe', 'nguyen van a': 'gia-dinh', 'xang': 'di-lai' };
+eq('nhớ cụm nằm trong câu', matchRule('Cà phê sáng với Nam', RL), 'cafe');
+eq('không khớp nửa chữ', matchRule('cà phêđen', { 'ca phe den da': 'cafe' }), null);
+eq('khớp nguyên câu', matchRule('NGUYEN VAN A', RL), 'gia-dinh');
+eq('quy tắc sai loại thu/chi thì bỏ', matchRule('xăng', { xang: 'luong' }, 'expense', DEFAULT_CATEGORIES), null);
+eq('parseQuick dùng quy tắc đã nhớ', parseQuick('25k cà phê sáng', { now: NOW, rules: { 'ca phe sang': 'an-uong' } }).categoryId, 'an-uong');
+const mk = (day, h, amount, cat, note, w = 'momo') => ({ id: Math.random().toString(36), type: 'expense', amount, categoryId: cat, walletId: w, note, date: `2026-12-${String(day).padStart(2, '0')}T${String(h).padStart(2, '0')}:10` });
+const QT = [mk(10, 8, 25000, 'an-uong', 'Cà phê'), mk(11, 8, 25000, 'an-uong', 'cà phê'), mk(12, 7, 25000, 'an-uong', 'Cà phê'), mk(13, 8, 25000, 'an-uong', 'Cà phê'),
+  mk(9, 18, 70000, 'di-lai', 'Xăng', 'tien-mat'), mk(12, 18, 70000, 'di-lai', 'Xăng', 'tien-mat'), mk(15, 19, 70000, 'di-lai', 'Xăng', 'tien-mat'), mk(14, 12, 50000, 'an-uong', 'Cơm trưa')];
+eq('một chạm: sáng ra cà phê trước', quickPicks(QT, new Date(2026, 11, 16, 8, 0)).map((g) => [g.note, g.amount, g.count]), [['Cà phê', 25000, 4], ['Xăng', 70000, 3]]);
+eq('một chạm: chiều ra xăng trước', quickPicks(QT, new Date(2026, 11, 16, 18, 30)).map((g) => g.note), ['Xăng', 'Cà phê']);
+eq('một chạm: vừa ghi thì ẩn', quickPicks([...QT, mk(16, 7, 25000, 'an-uong', 'Cà phê')], new Date(2026, 11, 16, 8, 0)).map((g) => g.note), ['Xăng']);
+eq('một chạm: bỏ khoản app tự tạo', quickPicks([1, 2, 3].map((d) => ({ ...mk(d + 10, 8, 11000, 'phi', ''), id: 'dk-r1-2026-1' + d })), new Date(2026, 11, 16, 8)), []);
+const WT = [mk(14, 9, 100000, 'an-uong', ''), mk(19, 9, 300000, 'mua-sam', ''), mk(20, 9, 50000, 'an-uong', ''), mk(8, 9, 200000, 'an-uong', ''), mk(5, 9, 999000, 'an-uong', '')];
+eq('tuần: chủ nhật tóm tắt tuần này', (({ label, start, end, total, prevTotal, top }) => [label, start, end, total, prevTotal, top.categoryId])(weekSummary(WT, new Date(2026, 11, 20, 20))), ['Tuần này', '2026-12-14', '2026-12-21', 450000, 200000, 'mua-sam']);
+eq('tuần: thứ 2 tóm tắt tuần trước', (({ label, start, total }) => [label, start, total])(weekSummary(WT, new Date(2026, 11, 21, 8))), ['Tuần trước', '2026-12-14', 450000]);
+eq('tuần: giữa tuần không hiện', weekSummary(WT, new Date(2026, 11, 17)), null);
+eq('trùng theo mã giao dịch', !!findDup({ type: 'expense', amount: 5, txRef: 'FT123', date: '2026-12-01T10:00' }, [{ type: 'expense', amount: 9, txRef: 'FT123', date: '2026-11-01T10:00' }]), true);
+eq('trùng theo số tiền và giờ lệch 2 phút', !!findDup({ type: 'expense', amount: 50000, date: '2026-12-01T10:00' }, [{ type: 'expense', amount: 50000, date: '2026-12-01T10:02' }]), true);
+eq('khác giờ nhiều thì không trùng', !!findDup({ type: 'expense', amount: 50000, date: '2026-12-01T10:00' }, [{ type: 'expense', amount: 50000, date: '2026-12-01T12:00' }]), false);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
