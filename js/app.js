@@ -3,7 +3,7 @@ import { DEFAULT_CATEGORIES, DEFAULT_WALLETS } from './categories.js';
 import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, pad } from './parse.js';
 import { toLunar } from './lunar.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
-import { ghPull, ghStatus, ghConnect, ghDisconnect, looksLikeToken, GH_REPO, GH_ISSUES_URL } from './ghinbox.js';
+import { ghPull, ghStatus, ghConnect, ghDisconnect, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
 
 // ================= Trạng thái =================
@@ -720,7 +720,7 @@ function renderThem(v) {
     <div class="section-h"><span>Cài lên màn hình chính</span></div>
     <div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p></div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.4</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 1.5</p>`;
   renderThemeCard();
   renderGhCard();
   renderSiriCard();
@@ -902,42 +902,68 @@ async function pullInbox() {
 
 
 // ---------- Hộp thư Siri trên GitHub ----------
+
+async function readTokenFromUser() {
+  let v = '';
+  try { v = (await navigator.clipboard.readText()).trim(); } catch (e) { /* iOS có thể chặn */ }
+  if (!looksLikeToken(v)) v = (window.prompt('Dán mã GitHub (github_pat_…):') || '').trim();
+  return v;
+}
+
 async function renderGhCard() {
   const box = $('#gh-card'); if (!box) return;
   const st = await ghStatus();
   if (!$('#gh-card')) return;
-  const tokenUrl = 'https://github.com/settings/personal-access-tokens/new';
+  const browserNote = isIOS && !isStandalone()
+    ? `<p class="note warn-note">Bạn đang mở bằng Safari. Safari và app trên màn hình chính lưu dữ liệu riêng, mã dán ở đây không sang app. Hãy mở bằng biểu tượng Chi Tiêu trên màn hình chính.</p>` : '';
   if (!st.token) {
-    box.innerHTML = `
-      <p class="note" style="padding-top:16px">Phím tắt "Ghi chi" gửi câu bạn nói vào kho riêng tư <b>${GH_REPO}</b>. Mở app là tự kéo về. Cần 1 mã GitHub chỉ có quyền trên đúng kho này, bạn tự tạo:</p>
+    const tokenUrl = 'https://github.com/settings/personal-access-tokens/new';
+    box.innerHTML = `${browserNote}
+      <p class="note" style="padding-top:16px">Phím tắt "Ghi chi" gửi câu bạn nói vào một kho GitHub riêng tư của bạn. Mở app là tự kéo về. Mỗi người dùng kho và mã của riêng mình:</p>
       <ol class="steps">
-        <li>Mở <a href="${tokenUrl}" target="_blank" rel="noopener" style="color:var(--accent)">trang tạo mã GitHub</a>.</li>
-        <li><b>Token name</b>: chi-tieu-inbox. <b>Expiration</b>: chọn thời hạn dài nhất.</li>
-        <li><b>Repository access</b>: Only select repositories → chọn <b>chi-tieu-inbox</b>.</li>
+        <li>Mở <a href="https://github.com/new" target="_blank" rel="noopener" style="color:var(--accent)">trang tạo kho GitHub</a>. <b>Repository name</b>: ${DEFAULT_REPO_NAME}, chọn <b>Private</b>, bấm <b>Create repository</b>. Đã có kho thì bỏ qua.</li>
+        <li>Mở <a href="${tokenUrl}" target="_blank" rel="noopener" style="color:var(--accent)">trang tạo mã GitHub</a>. <b>Token name</b>: chi-tieu-inbox. <b>Expiration</b>: chọn thời hạn dài nhất.</li>
+        <li><b>Repository access</b>: Only select repositories → chọn kho vừa tạo.</li>
         <li><b>Permissions</b> → Repository permissions → <b>Issues</b>: Read and write.</li>
         <li>Bấm <b>Generate token</b>, rồi <b>Copy</b> mã (bắt đầu bằng github_pat_).</li>
       </ol>
-      <button class="row" id="gh-paste"><div class="r-main"><div class="r-title" style="color:var(--accent)">Dán mã GitHub</div><div class="r-sub">Mã chỉ lưu trên iPhone này</div></div><span class="chev">›</span></button>`;
+      <div class="field gh-repo"><label>Kho</label><input id="gh-repo" placeholder="tự nhận ${DEFAULT_REPO_NAME}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(st.repo || '')}"></div>
+      <p class="note gh-repo-note">Để trống nếu kho tên ${DEFAULT_REPO_NAME}. Kho tên khác thì gõ tên-github/tên-kho.</p>
+      <button class="row" id="gh-paste"><div class="r-main"><div class="r-title" style="color:var(--accent)">Dán mã GitHub</div><div class="r-sub">Chỉ lưu trên máy này, cập nhật không mất</div></div><span class="chev">›</span></button>`;
     $('#gh-paste').onclick = async () => {
-      let v = '';
-      try { v = (await navigator.clipboard.readText()).trim(); } catch (e) { /* iOS có thể chặn */ }
-      if (!looksLikeToken(v)) v = (window.prompt('Dán mã GitHub (github_pat_…):') || '').trim();
+      const repoIn = $('#gh-repo').value;
+      const v = await readTokenFromUser();
       if (!v) return;
-      try { await ghConnect(v); toast('Đã kết nối kho GitHub'); renderGhCard(); pullInbox(); } catch (e) { toast(e.message); }
+      try {
+        const r = await ghConnect(v, repoIn);
+        toast(r.isPrivate ? `Đã kết nối kho ${r.repo}` : `Đã kết nối ${r.repo}. Kho đang công khai, nên chuyển sang Private`);
+        renderGhCard(); pullInbox();
+      } catch (e) { toast(e.message); }
     };
     return;
   }
   if (!st.online) {
-    box.innerHTML = `<div class="row"><div class="r-main"><div class="r-title" style="color:var(--warn)">Không đọc được kho GitHub</div><div class="r-sub">${esc(st.error ? st.error.message : '')}</div></div></div>
+    const code = st.error && st.error.code;
+    const msg = code === 'unreachable' ? 'Chưa tới được GitHub. Mã vẫn lưu trên máy, có mạng là app tự kéo tiếp.'
+      : esc(st.error ? st.error.message : '') + '. Mã cũ vẫn giữ cho tới khi mã mới kiểm tra đạt.';
+    box.innerHTML = `${browserNote}<div class="row"><div class="r-main"><div class="r-title" style="color:var(--warn)">Không đọc được kho ${esc(st.repo)}</div><div class="r-sub wrap">${msg}</div></div></div>
       <button class="row" id="gh-retry"><div class="r-main"><div class="r-title">Thử lại</div></div><span class="chev">›</span></button>
-      <button class="row" id="gh-off"><div class="r-main"><div class="r-title">Dán mã GitHub khác</div></div><span class="chev">›</span></button>`;
-    $('#gh-retry').onclick = () => renderGhCard();
-    $('#gh-off').onclick = async () => { await ghDisconnect(); renderGhCard(); };
+      ${code === 'unreachable' ? '' : `<button class="row" id="gh-new"><div class="r-main"><div class="r-title">Dán mã GitHub mới</div><div class="r-sub">Dùng khi mã cũ hết hạn hoặc đã xoá</div></div><span class="chev">›</span></button>`}
+      <button class="row" id="gh-off"><div class="r-main"><div class="r-title" style="color:var(--expense)">Ngắt kết nối GitHub</div></div></button>`;
+    $('#gh-retry').onclick = () => { box.innerHTML = '<div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra kho GitHub…</div></div></div>'; renderGhCard(); };
+    if ($('#gh-new')) $('#gh-new').onclick = async () => {
+      const v = await readTokenFromUser();
+      if (!v) return;
+      try { await ghConnect(v, st.repo); toast('Đã thay mã GitHub'); renderGhCard(); pullInbox(); } catch (e) { toast(e.message); }
+    };
+    $('#gh-off').onclick = async () => { if (!window.confirm('Ngắt kết nối và xoá mã GitHub trên máy này?')) return; await ghDisconnect(); renderGhCard(); };
     return;
   }
-  box.innerHTML = `
-    <div class="row"><div class="r-main"><div class="r-title">Đã kết nối kho GitHub</div><div class="r-sub">Mở app là tự kéo các câu đã nói với Siri về</div></div></div>
-    <button class="row" data-copy="${GH_ISSUES_URL}"><div class="r-main"><div class="r-title">Chép địa chỉ URL</div><div class="r-sub">${GH_ISSUES_URL}</div></div><span class="chev">⧉</span></button>
+  const url = issuesUrl(st.repo);
+  box.innerHTML = `${browserNote}
+    <div class="row"><div class="r-main"><div class="r-title">Đã kết nối kho ${esc(st.repo)}</div><div class="r-sub">Mở app là tự kéo các câu đã nói với Siri về</div></div></div>
+    ${st.isPrivate ? '' : '<p class="note warn-note">Kho này đang công khai, ai cũng đọc được câu bạn nói. Nên chuyển kho sang Private trong phần Settings của kho.</p>'}
+    <button class="row" data-copy="${esc(url)}"><div class="r-main"><div class="r-title">Chép địa chỉ URL</div><div class="r-sub">${esc(url)}</div></div><span class="chev">⧉</span></button>
     <button class="row" data-copy="Bearer ${esc(st.token)}"><div class="r-main"><div class="r-title">Chép mã khoá</div><div class="r-sub">Bearer ${esc(st.token.slice(0, 11))}••••••${esc(st.token.slice(-4))}</div></div><span class="chev">⧉</span></button>
     <ol class="steps" style="padding-top:12px">
       <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>.</li>
@@ -951,7 +977,7 @@ async function renderGhCard() {
   $$('[data-copy]', box).forEach((b) => (b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép'); } catch (e) { window.prompt('Chép thủ công:', b.dataset.copy); }
   }));
-  $('#gh-off').onclick = async () => { if (!window.confirm('Ngắt kết nối kho GitHub trên máy này?')) return; await ghDisconnect(); renderGhCard(); };
+  $('#gh-off').onclick = async () => { if (!window.confirm('Ngắt kết nối và xoá mã GitHub trên máy này?')) return; await ghDisconnect(); renderGhCard(); };
 }
 
 // ---------- Giao diện ----------

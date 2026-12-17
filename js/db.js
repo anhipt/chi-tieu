@@ -3,6 +3,8 @@
 const DB_NAME = 'chitieu';
 const VERSION = 1;
 const STORES = ['tx', 'wallets', 'goals', 'categories', 'meta'];
+const SECRET_KEYS = ['ghToken', 'inboxKey'];
+const DEVICE_KEYS = ['ghToken', 'ghRepo', 'inboxUrl', 'inboxKey'];
 let dbp;
 
 function open() {
@@ -59,13 +61,19 @@ export function uid() {
 export async function exportAll() {
   const out = { app: 'chitieu', version: 1, exportedAt: new Date().toISOString() };
   for (const s of STORES) out[s] = await db.all(s);
+  // Mã khoá không đi theo file sao lưu (file có thể bị gửi đi chỗ khác).
+  out.meta = out.meta.filter((m) => !SECRET_KEYS.includes(m.id));
   return out;
 }
 export async function importAll(data) {
   if (!data || data.app !== 'chitieu') throw new Error('File không phải bản sao lưu của app');
+  // Cài đặt riêng của máy này (mã GitHub, kho hộp thư, hộp thư Cloudflare) giữ nguyên khi nhập bản sao lưu.
+  const keep = [];
+  for (const k of DEVICE_KEYS) { const r = await db.get('meta', k); if (r && r.value) keep.push(r); }
   for (const s of STORES) {
     if (Array.isArray(data[s])) { await db.clear(s); await db.putMany(s, data[s]); }
   }
+  if (keep.length) await db.putMany('meta', keep);
 }
 export async function wipeAll() { for (const s of STORES) await db.clear(s); }
 
