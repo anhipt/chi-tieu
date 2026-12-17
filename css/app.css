@@ -285,3 +285,5 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .ok-note { text-align: center; color: var(--income); padding: 16px; }
 .pair-card { margin-top: 8px; border: 1.5px solid var(--accent-line); }
 .pair-card .r-title { white-space: normal; line-height: 1.35; }
+.move-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.primary.alt { background: var(--surface-3); color: var(--text); }

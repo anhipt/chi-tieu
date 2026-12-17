@@ -1,7 +1,7 @@
 // Chạy: node tests/parse.test.mjs
 import { parseQuick, parseReceipt, parseAgribankSms, moneyFrom, formatShort } from '../js/parse.js';
 import { toLunar } from '../js/lunar.js';
-import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet } from '../js/money.js';
+import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved } from '../js/money.js';
 
 let fail = 0, pass = 0;
 const eq = (name, got, want) => {
@@ -229,5 +229,14 @@ eq('ảnh VCB: bỏ hạn mức thẻ', parseBalanceScreen('VCB Digibank\nTài k
 eq('số dư đang ẩn', parseBalanceScreen('ZaloPay\nSố dư ví\n******'), []);
 
 eq('ảnh MoMo thật (chữ OCR đã lưu)', parseBalanceScreen(readFileSync(here('./momo-tttc.ocr.txt'), 'utf8')).map((r) => [r.amount, matchWallet(r.label, WL)]), [[431208, 'ttt'], [61500, 'agribank'], [19050, 'momo'], [740, null]]);
+// --- Quỹ tiết kiệm (bản 1.7) ---
+const GL = [{ id: 'g1', name: 'IELTS', saved: 300000 }, { id: 'g2', name: 'Ống heo' }];
+const sv = (s) => { const r = parseSaving(s, GL, WL, { lastWallet: 'agribank', now: NOW }); return r && [r.amount, r.goalId, r.walletId, r.dir]; };
+eq('bỏ vào quỹ từ momo', sv('bỏ 500k vào quỹ ielts từ momo'), [500000, 'g1', 'momo', 'in']);
+eq('rút quỹ về tiền mặt', sv('rút 1tr quỹ ielts về tiền mặt'), [1000000, 'g1', 'tien-mat', 'out']);
+eq('gửi ống heo, ví mặc định', sv('gửi 200k ống heo'), [200000, 'g2', 'agribank', 'in']);
+eq('không phải quỹ', [sv('50 ăn trưa'), sv('chuyển 2tr từ momo sang agribank')], [null, null]);
+eq('quỹ cũ giữ số đã có, cộng trừ theo lần bỏ/rút', goalSaved(GL[0], [{ type: 'saving', goalId: 'g1', dir: 'in', amount: 500000 }, { type: 'saving', goalId: 'g1', dir: 'out', amount: 100000 }]), 700000);
+eq('bỏ vào quỹ trừ ví', balanceOf({ id: 'momo', opening: 1000000 }, [{ type: 'saving', walletId: 'momo', goalId: 'g1', dir: 'in', amount: 300000, date: '2026-12-17T10:00' }, { type: 'saving', walletId: 'momo', goalId: 'g1', dir: 'out', amount: 100000, date: '2026-12-17T11:00' }]), 800000);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

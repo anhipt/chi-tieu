@@ -14,6 +14,7 @@ const daysIn = (ym) => { const [y, m] = ym.split('-').map(Number); return new Da
 // ---------- Ảnh hưởng của một khoản lên số dư ví ----------
 /** Số tiền khoản t làm thay đổi ví walletId (chuyển ví: trừ ví đi, cộng ví đến). */
 export function effectOn(t, walletId) {
+  if (t.type === 'saving') return t.walletId === walletId ? (t.dir === 'out' ? t.amount : -t.amount) : 0;
   if (t.type === 'transfer') return (t.toWalletId === walletId ? t.amount : 0) - (t.walletId === walletId ? t.amount : 0);
   if (t.walletId !== walletId) return 0;
   return t.type === 'income' ? t.amount : -t.amount;
@@ -217,4 +218,36 @@ export function matchWallet(label, wallets) {
   const b = BANKS.find(([re]) => new RegExp(re).test(n));
   if (b) { const w = wallets.find((x) => norm(x.name).includes(norm(b[1]))); if (w) return w.id; }
   return null;
+}
+
+// ---------- Quỹ tiết kiệm: bỏ vào lấy tiền từ một ví, rút ra trả về một ví ----------
+/** Số tiền đang có trong quỹ: số có sẵn từ trước (base) cộng các lần bỏ vào, trừ các lần rút ra. */
+export function goalSaved(g, txs) {
+  let s = g.base ?? g.saved ?? 0;
+  for (const t of txs) if (t.type === 'saving' && t.goalId === g.id) s += t.dir === 'out' ? -t.amount : t.amount;
+  return s;
+}
+/**
+ * "bỏ 500k vào quỹ ielts từ momo", "rút 1tr quỹ ielts về tiền mặt", "gửi 200k ống heo".
+ * Trả về { amount, goalId, walletId, dir, date } hoặc null.
+ */
+export function parseSaving(text, goals, wallets, { lastWallet, now } = {}) {
+  const t = norm(text);
+  const verb = (t.match(/^(bo|gui|cat|de danh|danh|nap|chuyen|rut|lay)\b/) || [])[1];
+  if (!verb || !goals.length) return null;
+  let goal = null, gAt = -1, gLen = 0;
+  for (const g of goals) {
+    const n = norm(g.name).replace(/^(quy|ong)\s+/, '');
+    if (n.length < 2) continue;
+    const re = new RegExp(`(^|[^a-z0-9])(?:(?:quy|ong)\\s+)?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`);
+    const m = re.exec(t);
+    if (m && n.length > gLen) { goal = g; gAt = m.index; gLen = m[0].length; }
+  }
+  if (!goal) return null;
+  const rest = t.slice(0, gAt) + ' '.repeat(gLen) + t.slice(gAt + gLen);
+  const hit = findWallets(rest, wallets)[0];
+  const w = hit ? hit.w : wallets.find((x) => x.id === lastWallet) || wallets[0];
+  const p = parseQuick(text, { now }) || {};
+  if (!p.amount || !w) return null;
+  return { amount: p.amount, goalId: goal.id, walletId: w.id, dir: /^(rut|lay)$/.test(verb) ? 'out' : 'in', date: p.date };
 }
