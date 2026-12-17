@@ -294,7 +294,7 @@ function renderVi(v) {
   const savings = S.goals.reduce((s, g) => s + savedOf(g), 0);
   v.innerHTML = `
     <div class="hdr"><div class="hello"><span>Tổng tiền trong ví</span><b class="num ${total < 0 ? 'neg' : ''}">${formatVND(total)}</b></div><button class="pill-btn accent" id="bal-scan">${SVG.scan}Quét số dư</button></div>
-    <div class="wcards">${S.wallets.map(walletCard).join('')}
+    <div class="wcards">${S.wallets.map((w) => [w, walletBalance(w)]).sort((a, b) => b[1] - a[1]).map(([w]) => walletCard(w)).join('')}
       <button class="wcard add" id="w-add"><div class="wc-n">+ Thêm ví</div><div class="wc-s">Ngân hàng, ví điện tử</div></button>
       ${S.wallets.some((w) => w.rate) ? '' : '<button class="wcard add" id="w-add-ttt"><div class="wc-n">💰 Túi Thần Tài</div><div class="wc-s">Thêm ví sinh lời, app tự cộng lãi</div></button>'}</div>
     <div class="sh"><span>Quỹ tiết kiệm${savings ? ` · <span class="num">${formatShort(savings)}</span>` : ''}</span><button class="link" id="g-add">+ Thêm</button></div>
@@ -334,7 +334,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.0</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.0.1</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
