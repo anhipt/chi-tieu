@@ -270,3 +270,18 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .r-sub.wrap { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
 .gh-err { margin: 0 12px 12px; }
 .gh-err.busy { color: var(--text-2); background: var(--surface-2); }
+[hidden] { display: none !important; }
+.tx-ic.transfer { background: var(--surface-3); color: var(--text-2); font-weight: 700; font-size: 18px; }
+.c-amount.has.transfer, .amount-box.transfer input { color: var(--text); }
+.seg button.on.transfer { color: var(--accent); }
+.chip:disabled { opacity: 1; }
+.rc-cands { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 14px; }
+.rc-cands .chip { flex: 0 0 auto; padding: 0 14px; }
+.rc-cands .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.rc-cands .muted { font-size: 14px; color: var(--text-2); }
+.rc-diff { text-align: center; padding: 16px 12px 4px; }
+.rc-diff .d-val { font-size: 30px; font-weight: 800; margin-top: 4px; }
+.rc-diff .d-note { font-size: 14px; color: var(--text-2); margin-top: 6px; line-height: 1.45; }
+.ok-note { text-align: center; color: var(--income); padding: 16px; }
+.pair-card { margin-top: 8px; border: 1.5px solid var(--accent-line); }
+.pair-card .r-title { white-space: normal; line-height: 1.35; }

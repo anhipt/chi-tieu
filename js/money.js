@@ -1,0 +1,220 @@
+// Phần tính toán thuần (không đụng giao diện, chạy được trong node để kiểm thử):
+// chuyển tiền giữa ví, lãi ví sinh lời, khoản định kỳ, đọc số dư từ ảnh.
+import { stripVN, parseQuick, pad } from './parse.js';
+
+const norm = (s) => stripVN(s).replace(/\s+/g, ' ').trim();
+export const dayKeyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export function addDays(key, n) {
+  const [y, m, d] = key.split('-').map(Number);
+  return dayKeyOf(new Date(y, m - 1, d + n));
+}
+const monthAdd = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const daysIn = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+
+// ---------- Ảnh hưởng của một khoản lên số dư ví ----------
+/** Số tiền khoản t làm thay đổi ví walletId (chuyển ví: trừ ví đi, cộng ví đến). */
+export function effectOn(t, walletId) {
+  if (t.type === 'transfer') return (t.toWalletId === walletId ? t.amount : 0) - (t.walletId === walletId ? t.amount : 0);
+  if (t.walletId !== walletId) return 0;
+  return t.type === 'income' ? t.amount : -t.amount;
+}
+/** Số dư ví vào cuối ngày dayKey (không truyền thì tính tất cả). */
+export function balanceOf(w, txs, dayKey) {
+  let s = w.opening || 0;
+  for (const t of txs) if (!dayKey || t.date.slice(0, 10) <= dayKey) s += effectOn(t, w.id);
+  return s;
+}
+
+// ---------- Câu chuyển tiền giữa ví ----------
+const ALIASES = { momo: ['momo', 'vi momo'], agribank: ['agribank', 'agri'], 'tien-mat': ['tien mat', 'tm'] };
+function walletNames(w) {
+  const names = new Set([norm(w.name), ...(ALIASES[w.id] || [])]);
+  if (w.rate) ['tui than tai', 'ttt'].forEach((n) => names.add(n));
+  return [...names].filter((n) => n.length >= 2);
+}
+/** Tìm các ví nhắc tới trong câu, theo thứ tự xuất hiện. */
+function findWallets(t, wallets) {
+  const hits = [];
+  for (const w of wallets) {
+    let best = null;
+    for (const n of walletNames(w)) {
+      const re = new RegExp(`(^|[^a-z0-9])(${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})($|[^a-z0-9])`);
+      const m = re.exec(t);
+      if (m && (!best || n.length > best.len)) best = { w, at: m.index + m[1].length, len: n.length };
+    }
+    if (best) hits.push(best);
+  }
+  // Bỏ ví nằm lọt trong tên ví khác (vd "momo" trong "túi thần tài momo")
+  return hits.filter((h) => !hits.some((o) => o !== h && o.len > h.len && h.at >= o.at && h.at < o.at + o.len)).sort((a, b) => a.at - b.at);
+}
+const before = (t, h) => t.slice(Math.max(0, h.at - 8), h.at);
+const isTo = (t, h) => /(^|\s)(sang|vao|qua|toi|den|ve)\s*(vi\s*)?$/.test(before(t, h));
+const isFrom = (t, h) => /(^|\s)(tu|khoi|o)\s*(vi\s*)?$/.test(before(t, h));
+
+/**
+ * "chuyển 2tr từ momo sang túi thần tài", "nạp 2 triệu vào túi thần tài", "rút 1tr từ túi thần tài".
+ * Trả về { amount, from, to, date, note } hoặc null nếu không phải chuyển giữa các ví của mình.
+ */
+export function parseTransfer(text, wallets, { lastWallet, now } = {}) {
+  const t = norm(text);
+  const verb = (t.match(/^(chuyen tien|chuyen|nap tien|nap|rut tien|rut)\b/) || [])[1];
+  if (!verb) return null;
+  const hits = findWallets(t, wallets);
+  if (!hits.length) return null;
+  let from = null, to = null;
+  if (hits.length >= 2) {
+    const [a, b] = hits;
+    if (isFrom(t, b) || isTo(t, a)) { from = b.w; to = a.w; } else { from = a.w; to = b.w; }
+  } else {
+    const h = hits[0];
+    const saving = !!h.w.rate;
+    if (verb.startsWith('rut') && (isFrom(t, h) || saving)) from = h.w;
+    else if (verb.startsWith('nap') && (isTo(t, h) || saving)) to = h.w;
+    else if (verb.startsWith('chuyen') && isTo(t, h) && (saving || !/\bcho\b/.test(t))) to = h.w;
+    else return null;
+    const pick = (not, prefer) => wallets.find((w) => w.id === prefer && w.id !== not.id)
+      || wallets.find((w) => w.id === lastWallet && w.id !== not.id && !w.rate)
+      || wallets.find((w) => w.id !== not.id && !w.rate);
+    if (from) to = pick(from, from.rate ? (from.sourceId || 'momo') : 'tien-mat');
+    else from = pick(to, to.rate ? (to.sourceId || 'momo') : lastWallet);
+  }
+  if (!from || !to || from.id === to.id) return null;
+  const p = parseQuick(text, { now }) || {};
+  if (!p.amount) return null;
+  return { amount: p.amount, from: from.id, to: to.id, date: p.date, note: '' };
+}
+
+// ---------- Lãi ví sinh lời ----------
+/**
+ * Lãi mỗi ngày đã trọn (trước hôm nay) kể từ ngày đã tính tới w.accruedTo.
+ * Lãi ngày D = số dư cuối ngày D × lãi suất năm / 365, làm tròn xuống đồng, ghi vào sáng hôm sau.
+ * Trả về { txs, accruedTo }.
+ */
+export function accrueInterest(w, txs, todayKey, maxDays = 400) {
+  if (!w.rate || !w.accruedTo) return { txs: [], accruedTo: w.accruedTo };
+  const out = [];
+  const all = txs.slice();
+  let d = addDays(w.accruedTo, 1), n = 0;
+  while (d < todayKey && n < maxDays) {
+    const bal = balanceOf(w, all, d);
+    const amt = Math.floor((bal * w.rate) / 100 / 365);
+    if (amt > 0) {
+      const next = addDays(d, 1);
+      const t = { id: `lai-${w.id}-${d}`, type: 'income', amount: amt, categoryId: 'lai', walletId: w.id,
+        date: `${next}T06:00`, note: `Lãi ngày ${d.slice(8, 10)}/${d.slice(5, 7)}`, party: '', source: 'interest', createdAt: Date.now() };
+      if (!all.some((x) => x.id === t.id)) { out.push(t); all.push(t); }
+    }
+    d = addDays(d, 1); n++;
+  }
+  return { txs: out, accruedTo: addDays(d, -1) };
+}
+
+// ---------- Khoản định kỳ hằng tháng ----------
+/** Tháng đầu tiên sẽ ghi: tháng này nếu chưa qua ngày, không thì tháng sau. */
+export function firstRecurringMonth(day, today) {
+  const ym = dayKeyOf(today).slice(0, 7);
+  return today.getDate() <= Math.min(day, daysIn(ym)) ? ym : monthAdd(ym, 1);
+}
+/** Các khoản tới hạn của một quy tắc tính đến hôm nay. Trả về { txs, nextMonth }. */
+export function recurringDue(r, today) {
+  const out = [];
+  const cur = dayKeyOf(today).slice(0, 7);
+  let ym = r.nextMonth, guard = 0;
+  while (ym <= cur && guard++ < 60) {
+    const dd = Math.min(r.day, daysIn(ym));
+    if (ym === cur && today.getDate() < dd) break;
+    out.push({ id: `dk-${r.id}-${ym}`, type: r.type, amount: r.amount, categoryId: r.categoryId, walletId: r.walletId,
+      date: `${ym}-${pad(dd)}T07:00`, note: r.note || '', party: '', source: 'recurring', createdAt: Date.now() });
+    ym = monthAdd(ym, 1);
+  }
+  return { txs: out, nextMonth: ym };
+}
+export function nextRecurringDate(r) { return `${r.nextMonth}-${pad(Math.min(r.day, daysIn(r.nextMonth)))}`; }
+
+// ---------- Đọc số dư từ ảnh chụp màn hình ----------
+/** Các số tiền đọc được, số có ký hiệu đ hoặc to nhất đứng trước. */
+export function balanceCandidates(text) {
+  const found = new Map();
+  const re = /(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?:[.,]\d{1,2})?\s*(đ|d|vnd|vnđ|₫)?(?![\d%])/gi;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const before = text.slice(Math.max(0, m.index - 1), m.index);
+    if (/[\d/:]/.test(before)) continue;
+    const v = parseInt(m[1].replace(/[.,]/g, ''), 10);
+    if (!(v >= 1000) || v > 1e12) continue;
+    if (/^(19|20)\d{2}$/.test(m[1])) continue; // năm
+    const o = found.get(v) || { amount: v, mark: false };
+    o.mark = o.mark || !!m[2];
+    found.set(v, o);
+  }
+  return [...found.values()].sort((a, b) => (b.mark - a.mark) || (b.amount - a.amount)).slice(0, 6).map((o) => o.amount);
+}
+
+// ---------- Ảnh chụp màn hình số dư (MoMo Trung Tâm Tài Chính, app ngân hàng, ví điện tử) ----------
+const AMOUNT_RE = /(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(đ|₫|d\b|vnd\b|vnđ)/i;
+const AMOUNT_GROUPED = /(?:^|\s)(\d{1,3}(?:[.,]\d{3})+)(?=\s|$|>)/;
+export const BANKS = [
+  ['agribank', 'Agribank'], ['vietcombank|vcb', 'Vietcombank'], ['techcombank|tcb', 'Techcombank'], ['mb ?bank|mbbank|\\bmb\\b', 'MB'],
+  ['vpbank', 'VPBank'], ['bidv', 'BIDV'], ['vietinbank', 'VietinBank'], ['\\bacb\\b', 'ACB'], ['tpbank', 'TPBank'], ['sacombank', 'Sacombank'],
+  ['hdbank', 'HDBank'], ['\\bvib\\b', 'VIB'], ['seabank', 'SeABank'], ['\\bmsb\\b', 'MSB'], ['\\bocb\\b', 'OCB'], ['shb\\b', 'SHB'],
+  ['\\bcake\\b', 'Cake'], ['\\btimo\\b', 'Timo'], ['zalo ?pay', 'ZaloPay'], ['shopee ?pay', 'ShopeePay'], ['viettel ?money', 'Viettel Money'], ['momo', 'MoMo'],
+];
+// Dòng có những chữ này là hạn mức, nợ, lãi suất hay thông tin khác, không phải tiền đang có
+const NOT_BALANCE = /han muc|tra sau|\bvay\b|du no|tin dung|no can tra|can thanh toan|lai suat|so tien giao dich|phi giao dich|toi thieu|uu dai|hoan tien|so tai khoan|stk|ma giao dich/;
+/**
+ * Đọc các dòng (tên tài khoản hoặc "Số dư…") kèm số tiền. Bỏ tổng tài sản, dòng "So với…", dòng tăng giảm,
+ * giao dịch có dấu +/−, hạn mức và nợ, và mọi thứ từ "Khoản dự phòng" trở xuống.
+ * Trả về [{ label, amount, hint }]; label đã thay "Số dư…" bằng tên ngân hàng đọc được trên ảnh.
+ */
+export function parseBalanceScreen(text) {
+  const lines = String(text || '').split(/\n+/);
+  const all = norm(text);
+  const bank = (BANKS.find(([re]) => new RegExp(re).test(all)) || [])[1] || '';
+  const out = [];
+  const pending = [];
+  for (const line of lines) {
+    const n = norm(line);
+    if (/khoan du phong/.test(n)) break;
+    // Tổng tài sản, "So với ngày…" (OCR hay đọc sót chữ đầu: "g tài sản hôm nay", "o với")
+    const isTotal = /tai san hom nay|tong tai san|hom nay$|\bvoi \d|so voi/.test(n);
+    if (!n || isTotal || NOT_BALANCE.test(n) || /thu gon|nhan ngay|tien loi|co hoi|phai tra|trung tam tai chinh/.test(n) || n === 'tai san') { if (isTotal || NOT_BALANCE.test(n)) pending.length = 0; continue; }
+    if (/\*{3,}|•{3,}/.test(line)) { pending.length = 0; continue; } // số dư đang ẩn
+    const m = line.match(AMOUNT_RE) || line.match(AMOUNT_GROUPED);
+    const amount = m ? parseInt(m[1].replace(/[.,]/g, ''), 10) : null;
+    // Bỏ ký tự rác do OCR đọc biểu tượng: chữ đơn lẻ ở đầu hoặc cuối ("Agribank G", "g …")
+    const labelPart = (m ? line.slice(0, m.index) : line).replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
+      .split(' ').filter((w, i, a) => w.length > 1 || (i > 0 && i < a.length - 1)).join(' ');
+    const letters = labelPart.replace(/\s/g, '').length;
+    const isDelta = m && /^\s*[↑↓+\-−~^*tT4]\s*$/.test(line.slice(0, m.index));
+    const signedTx = m && /[+\-−]\s*$/.test(line.slice(0, m.index)); // giao dịch +/−, không phải số dư
+    if (signedTx) continue;
+    if (amount != null && letters >= 3 && !isDelta) { out.push({ label: labelPart, amount }); continue; }
+    // Chữ OCR theo cột: tên trước, số sau. Có dòng "Số dư…" đang chờ thì số thuộc dòng đó, không thì ghép theo thứ tự.
+    if (amount == null && letters >= 3) { pending.push(labelPart); continue; }
+    if (amount != null && pending.length && !isDelta) {
+      const k = pending.map((p) => /^so du|tong so du/.test(norm(p))).lastIndexOf(true);
+      out.push({ label: k >= 0 ? pending.splice(k, 1)[0] : pending.shift(), amount });
+    }
+  }
+  let rows = out.filter((r) => r.amount >= 0 && r.amount < 1e12);
+  // Có dòng "Số dư…" thì chỉ lấy những dòng đó (màn hình tài khoản ngân hàng: bỏ lịch sử giao dịch)
+  const sd = rows.filter((r) => /^so du|tong so du/.test(norm(r.label)));
+  if (sd.length) rows = sd.map((r) => ({ label: bank || r.label, amount: r.amount, hint: r.label }));
+  const seen = new Set();
+  return rows.filter((r) => { const k = norm(r.label) + '|' + r.amount; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+/** Ghép tên đọc được với ví trong app. */
+export function matchWallet(label, wallets) {
+  const n = norm(label);
+  if (/tui than tai/.test(n)) return (wallets.find((w) => w.rate) || wallets.find((w) => /tui than tai/.test(norm(w.name))) || {}).id || null;
+  if (/^(vi )?momo$/.test(n)) return (wallets.find((w) => w.id === 'momo') || {}).id || null;
+  const hit = findWallets(n, wallets)[0];
+  if (hit) return hit.w.id;
+  // OCR dính chữ ("víMoMo"): so khi bỏ hết khoảng trắng
+  const flat = n.replace(/\s/g, '');
+  const w2 = wallets.map((w) => ({ w, k: norm(w.name).replace(/\s/g, '') })).filter((o) => o.k.length >= 4 && flat.includes(o.k)).sort((a, b) => b.k.length - a.k.length)[0];
+  if (w2) return w2.w.id;
+  const b = BANKS.find(([re]) => new RegExp(re).test(n));
+  if (b) { const w = wallets.find((x) => norm(x.name).includes(norm(b[1]))); if (w) return w.id; }
+  return null;
+}

@@ -1,6 +1,7 @@
 // Chạy: node tests/parse.test.mjs
 import { parseQuick, parseReceipt, parseAgribankSms, moneyFrom, formatShort } from '../js/parse.js';
 import { toLunar } from '../js/lunar.js';
+import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet } from '../js/money.js';
 
 let fail = 0, pass = 0;
 const eq = (name, got, want) => {
@@ -202,5 +203,31 @@ for (const f of ['parse.js', 'categories.js', 'numwords.js']) {
   eq('worker copy ' + f, readFileSync(here('../worker/src/' + f), 'utf8') === readFileSync(here('../js/' + f), 'utf8'), true);
 }
 
+// --- Chuyển ví, lãi, định kỳ, quét số dư (bản 1.6) ---
+const WL = [{ id: 'tien-mat', name: 'Tiền mặt' }, { id: 'agribank', name: 'Agribank' }, { id: 'momo', name: 'MoMo' }, { id: 'ttt', name: 'Túi Thần Tài', rate: 4.5 }];
+const tr = (s) => { const r = parseTransfer(s, WL, { lastWallet: 'agribank', now: NOW }); return r && [r.amount, r.from, r.to]; };
+eq('chuyển momo sang TTT', tr('chuyển 2tr từ momo sang túi thần tài'), [2000000, 'momo', 'ttt']);
+eq('nạp vào TTT', tr('nạp 2 triệu vào túi thần tài'), [2000000, 'momo', 'ttt']);
+eq('rút từ TTT', tr('rút 1tr từ túi thần tài'), [1000000, 'ttt', 'momo']);
+eq('rút ATM agribank', tr('rút 2tr từ agribank'), [2000000, 'agribank', 'tien-mat']);
+eq('chuyển cho mẹ không phải chuyển ví', tr('chuyển 500k cho mẹ qua momo'), null);
+eq('nạp điện thoại không phải chuyển ví', tr('nạp điện thoại 100k momo'), null);
+eq('50 ăn trưa không phải chuyển ví', tr('50 ăn trưa'), null);
+const wI = { id: 'ttt', opening: 10000000, rate: 3.65, accruedTo: '2026-12-14' };
+const acc = accrueInterest(wI, [{ id: 'x', type: 'transfer', walletId: 'momo', toWalletId: 'ttt', amount: 1000000, date: '2026-12-16T09:00' }], '2026-12-17');
+eq('lãi 2 ngày, cộng dồn', acc.txs.map((t) => [t.date, t.amount]), [['2026-12-16T06:00', 1000], ['2026-12-17T06:00', 1100]]);
+eq('lãi tính tới hôm qua', acc.accruedTo, '2026-12-16');
+eq('chuyển ví: số dư 2 đầu', [balanceOf({ id: 'momo', opening: 5000 }, [{ type: 'transfer', walletId: 'momo', toWalletId: 'ttt', amount: 3000, date: '2026-12-16T09:00' }]), balanceOf({ id: 'ttt', opening: 0 }, [{ type: 'transfer', walletId: 'momo', toWalletId: 'ttt', amount: 3000, date: '2026-12-16T09:00' }])], [2000, 3000]);
+eq('định kỳ: tháng đầu', [firstRecurringMonth(1, new Date(2026, 11, 17)), firstRecurringMonth(20, new Date(2026, 11, 17))], ['2027-01', '2026-12']);
+const due = recurringDue({ id: 'a', type: 'expense', amount: 11000, day: 31, nextMonth: '2026-11' }, new Date(2027, 1, 28));
+eq('định kỳ: bù tháng, ngày cuối tháng', [due.txs.map((t) => t.date.slice(0, 10)), due.nextMonth], [['2026-11-30', '2026-12-31', '2027-01-31', '2027-02-28'], '2027-03']);
+const MOMO_SCREEN = 'Trung Tâm Tài Chính\nTài sản Phải trả\nTổng tài sản hôm nay\n512.340đ ©\nSo với 01/01/2026 ~ 42đ Thu gọn\nTúi Thần Tài 431.208đ >\nT 42đ\nAgribank © 61.500đ >\nVí MoMo 19.050đ >\nCác tài sản còn lại 740đ >\nMỗi ngày, Bạn có cơ hội\nKhoản dự phòng\nVí Trả Sau Vay Nhanh\n10.000.000đ 50.000.000đ';
+eq('ảnh MoMo: 4 dòng, bỏ tổng và hạn mức', parseBalanceScreen(MOMO_SCREEN).map((r) => [r.label, r.amount, matchWallet(r.label, WL)]), [['Túi Thần Tài', 431208, 'ttt'], ['Agribank', 61500, 'agribank'], ['Ví MoMo', 19050, 'momo'], ['Các tài sản còn lại', 740, null]]);
+eq('ảnh MoMo theo cột', parseBalanceScreen('Tài sản\nTúi Thần Tài\nAgribank\n431.208đ\n↑ 42đ\n61.500đ').map((r) => [r.label, r.amount]), [['Túi Thần Tài', 431208], ['Agribank', 61500]]);
+eq('ảnh Agribank: số dư khả dụng, bỏ số TK và giao dịch', parseBalanceScreen('Agribank E-Mobile Banking\nTài khoản thanh toán\n4600205123456\nSố dư khả dụng\n12.345.678 VND\nLịch sử giao dịch\n16/12/2026 -50.000 VND\nCHUYEN TIEN 200.000 VND').map((r) => [r.label, r.amount]), [['Agribank', 12345678]]);
+eq('ảnh VCB: bỏ hạn mức thẻ', parseBalanceScreen('VCB Digibank\nTài khoản nguồn 1012345678\nSố dư: 5,432,100 VND\nHạn mức thẻ tín dụng 30,000,000 VND').map((r) => [r.label, r.amount]), [['Vietcombank', 5432100]]);
+eq('số dư đang ẩn', parseBalanceScreen('ZaloPay\nSố dư ví\n******'), []);
+
+eq('ảnh MoMo thật (chữ OCR đã lưu)', parseBalanceScreen(readFileSync(here('./momo-tttc.ocr.txt'), 'utf8')).map((r) => [r.amount, matchWallet(r.label, WL)]), [[431208, 'ttt'], [61500, 'agribank'], [19050, 'momo'], [740, null]]);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

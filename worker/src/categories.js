@@ -24,12 +24,14 @@ export const DEFAULT_CATEGORIES = [
   { id: 'chuyen-tien', type: 'expense', name: 'Chuyển cho người khác', icon: '↔️', color: '#7c8a9e', kw: [] },
   { id: 'tra-no', type: 'expense', name: 'Trả nợ', icon: '↩️', color: '#e5484d', kw: ['tra no', 'tra gop', 'the tin dung', 'home credit', 'fe credit', 'tra tien'] },
   { id: 'cong-viec', type: 'expense', name: 'Công việc', icon: '💼', color: '#9c7c5a', kw: ['quang cao', 'ads', 'facebook ads', 'tiktok ads', 'hosting', 'domain', 'ten mien', 'phan mem', 'van phong'] },
+  { id: 'phi', type: 'expense', name: 'Phí ngân hàng', icon: '🏧', color: '#6e7c91', kw: ['phi quan ly tai khoan', 'phi duy tri', 'phi thuong nien', 'phi sms', 'phi sms banking', 'phi ngan hang', 'phi chuyen tien', 'phi rut tien'] },
   { id: 'khac', type: 'expense', name: 'Khác', icon: '🔹', color: '#8e8e93', kw: [] },
   // Thu
   { id: 'luong', type: 'income', name: 'Lương', icon: '💰', color: '#30d158', kw: ['luong', 'salary'] },
   { id: 'thuong', type: 'income', name: 'Thưởng', icon: '🎁', color: '#64d2ff', kw: ['thuong', 'bonus', 'hoa hong', 'rebate', 'backcom', 'commission'] },
   { id: 'kinh-doanh', type: 'income', name: 'Kinh doanh', icon: '📈', color: '#ffd60a', kw: ['ban hang', 'doanh thu', 'khach tra', 'loi nhuan'] },
   { id: 'duoc-cho', type: 'income', name: 'Được cho', icon: '🧧', color: '#ff9f0a', kw: ['li xi', 'mung tuoi', 'duoc cho', 'duoc tang'] },
+  { id: 'lai', type: 'income', name: 'Lãi', icon: '🌱', color: '#4cc38a', kw: ['tien lai', 'lai suat', 'lai tui than tai', 'lai tiet kiem', 'lai ngay'] },
   { id: 'thu-khac', type: 'income', name: 'Thu khác', icon: '➕', color: '#8e8e93', kw: ['hoan tien', 'refund', 'cashback'] },
 ];
 
