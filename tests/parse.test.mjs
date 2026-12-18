@@ -4,7 +4,7 @@ import { toLunar } from '../js/lunar.js';
 import { matchRule } from '../js/parse.js';
 import { quickPicks, weekSummary, findDup } from '../js/smart.js';
 import { DEFAULT_CATEGORIES } from '../js/categories.js';
-import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow } from '../js/money.js';
+import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances } from '../js/money.js';
 
 let fail = 0, pass = 0;
 const eq = (name, got, want) => {
@@ -276,5 +276,13 @@ const DT = [{ type: 'debt', debtId: 'd1', dir: 'pay', flow: 'out', amount: 50000
 eq('còn nợ = gốc − trả + vay thêm', debtLeft(DL[0], DT), 1700000);
 eq('trả nợ trừ ví, vay thêm cộng ví', balanceOf({ id: 'momo', opening: 1000000 }, DT), 700000);
 eq('chiều tiền theo loại nợ', [debtFlow('owe', 'pay'), debtFlow('owe', 'add'), debtFlow('lent', 'pay'), debtFlow('lent', 'add')], ['out', 'in', 'in', 'out']);
+// --- Bản 2.3: số dư trước/sau ---
+const RB = runningBalances([{ id: 'tm', opening: 0 }, { id: 'mm', opening: 1000 }], [
+  { id: 'b', type: 'income', walletId: 'tm', amount: 35000, date: '2026-12-18T22:00' },
+  { id: 'a', type: 'income', walletId: 'tm', amount: 24000, date: '2026-12-18T21:58' },
+  { id: 'c', type: 'transfer', walletId: 'mm', toWalletId: 'tm', amount: 500, date: '2026-12-18T23:00' },
+  { id: 'd', type: 'expense', walletId: 'tm', amount: 9000, date: '2026-12-17T08:00' }]);
+eq('số dư trước/sau theo thời gian, khoản cũ ghi sau vẫn đúng chỗ', [RB.get('d'), RB.get('a'), RB.get('b')].map((r) => [r[0].before, r[0].after]), [[0, -9000], [-9000, 15000], [15000, 50000]]);
+eq('chuyển ví có số dư cả hai ví', RB.get('c').map((r) => [r.walletId, r.before, r.after]), [['mm', 1000, 500], ['tm', 50000, 50500]]);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

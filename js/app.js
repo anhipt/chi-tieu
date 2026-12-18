@@ -7,7 +7,7 @@ import { toLunar } from './lunar.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
 import { ghPull, ghStatus, ghConnect, ghDisconnect, ghConfig, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
-import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow } from './money.js';
+import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances } from './money.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -77,9 +77,22 @@ async function saveTx(t) {
   const i = S.txs.findIndex((x) => x.id === t.id);
   if (i >= 0) S.txs[i] = t; else S.txs.push(t);
   sortTx();
+  S._bal = null;
   return t;
 }
-async function deleteTx(id) { await db.del('tx', id); S.txs = S.txs.filter((t) => t.id !== id); }
+async function deleteTx(id) { await db.del('tx', id); S.txs = S.txs.filter((t) => t.id !== id); S._bal = null; }
+
+// Số dư ví trước và sau từng khoản. Tính lại theo thời gian mỗi lần vẽ, nên sửa hay xoá khoản cũ vẫn đúng.
+function balMap() {
+  const now = performance.now();
+  if (!S._bal || now - S._balAt > 150) { S._bal = runningBalances(S.wallets, S.txs); S._balAt = now; }
+  return S._bal;
+}
+function balLine(t) {
+  const rows = (balMap().get(t.id) || []).filter((r) => { const w = wallet(r.walletId); return w && w.balanceSet !== false; });
+  if (!rows.length || !t.amount) return '';
+  return `<div class="tx-bal">${rows.map((r) => `<div><span>${esc(wallet(r.walletId).name)}</span> ${formatVND(r.before)} → <b class="num">${formatVND(r.after)}</b></div>`).join('')}</div>`;
+}
 
 async function learnRule(t) {
   const key = ruleKey(t.party || t.note || '');
@@ -161,26 +174,26 @@ function txRow(t) {
   if (t.type === 'debt') {
     const w = wallet(t.walletId);
     const sub = [t.date.slice(11, 16), w ? (t.flow === 'in' ? 'vào ' : 'từ ') + w.name : ''].filter(Boolean).join(' · ');
-    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(debtTitle(t))}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Nợ</span></div></button>`;
+    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(debtTitle(t))}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Nợ</span></div>${balLine(t)}</button>`;
   }
   if (t.type === 'saving') {
     const g = goal(t.goalId), w = wallet(t.walletId);
     const title = `${t.dir === 'out' ? 'Rút từ' : 'Bỏ vào'} ${g ? g.name : 'quỹ đã xoá'}`;
     const sub = [t.date.slice(11, 16), w ? (t.dir === 'out' ? 'về ' : 'từ ') + w.name : ''].filter(Boolean).join(' · ');
-    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(title)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Tiết kiệm</span></div></button>`;
+    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(title)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Tiết kiệm</span></div>${balLine(t)}</button>`;
   }
   if (t.type === 'transfer') {
     const a = wallet(t.walletId), b = wallet(t.toWalletId);
     const route = `${a ? a.name : '?'} → ${b ? b.name : '?'}`;
     const sub = [t.date.slice(11, 16), t.note ? route : ''].filter(Boolean).join(' · ');
-    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(t.note || route)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Chuyển ví</span></div></button>`;
+    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(t.note || route)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Chuyển ví</span></div>${balLine(t)}</button>`;
   }
   const c = cat(t.categoryId);
   const w = wallet(t.walletId);
   const title = t.party || t.note || (c ? c.name : 'Khoản chi');
   const sub = [t.date.slice(11, 16), w ? w.name : '', t.party && t.note ? t.note : (t.party && t.content ? t.content : '')].filter(Boolean).join(' · ');
   const tag = !t.amount ? '<span class="tag warn">Thiếu số tiền</span>' : c ? `<span class="tag">${esc(c.name)}</span>` : '<span class="tag warn">Chưa chọn mục</span>';
-  return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(title)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right">${t.amount ? `<div class="tx-amt num ${t.type === 'income' ? 'pos' : 'neg'}">${formatVND(signed(t), true)}</div>` : '<div class="tx-amt num muted">—</div>'}${tag}</div></button>`;
+  return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(title)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right">${t.amount ? `<div class="tx-amt num ${t.type === 'income' ? 'pos' : 'neg'}">${formatVND(signed(t), true)}</div>` : '<div class="tx-amt num muted">—</div>'}${tag}</div>${balLine(t)}</button>`;
 }
 function bindTxRows(el) { $$('[data-tx]', el).forEach((b) => (b.onclick = () => { const t = S.txs.find((x) => x.id === b.dataset.tx); t.type === 'saving' ? openSavingTxSheet(t) : t.type === 'debt' ? openDebtTxSheet(t) : openTxSheet(t); })); }
 function needsReview(t) { return isMove(t) ? !t.amount : !t.categoryId || !t.amount; }
@@ -402,7 +415,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.2</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.3</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -1050,8 +1063,10 @@ function openWalletSheet(w, preset = null) {
       <div class="field"><label>Lãi suất %/năm</label><input id="w-rate" inputmode="decimal" autocomplete="off" value="${w && w.rate ? String(w.rate).replace('.', ',') : ''}" placeholder="${pre.saving ? 'VD: 4,5' : 'Không có'}"></div></div>
       <p class="note" style="padding:12px 4px">Nhập số dư đang có trong tài khoản, app tự cộng trừ các khoản ghi sau đó. Ví sinh lời như Túi Thần Tài: nhập lãi suất năm đang hiện trong MoMo, mỗi sáng app tự cộng lãi của ngày hôm trước.</p>
       ${!isNew && w.balanceSet ? '<div class="card"><button class="row" id="w-rec"><div class="r-main"><div class="r-title" style="color:var(--accent)">Đối soát số dư</div><div class="r-sub">Gõ hoặc quét ảnh số dư thật, app ghi phần chênh</div></div><span class="chev">›</span></button></div>' : ''}
+      ${!isNew ? (() => { const h = S.txs.filter((t) => t.walletId === w.id || t.toWalletId === w.id).slice(0, 30); return h.length ? `<div class="section-h"><span>Lịch sử ví</span></div><div class="card">${h.map(txRow).join('')}</div>` : ''; })() : ''}
       ${!isNew && !['tien-mat', 'agribank', 'momo'].includes(w.id) ? '<button class="danger" id="w-del">Xoá ví</button>' : ''}`,
     onMount(el, api) {
+      bindTxRows(el);
       const getBal = bindMoney(el, 'w-bal');
       api.getBal = getBal;
       if ($('#w-rec', el)) $('#w-rec', el).onclick = () => { api.close(); openReconcileSheet(w); };

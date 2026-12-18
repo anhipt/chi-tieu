@@ -291,3 +291,23 @@ export function parseDebt(text, debts, wallets, { lastWallet, now } = {}) {
   const dir = /^(vay|muon)$/.test(verb) ? 'add' : 'pay';
   return { amount: p.amount, debtId: debt.id, walletId: w.id, dir, flow: debtFlow(debt.dir, dir), date: p.date };
 }
+
+// ---------- Số dư trước / sau từng khoản (bản 2.3) ----------
+/** Đi theo thứ tự thời gian (ngày giờ, rồi lúc ghi) để mỗi khoản biết số dư ví ngay trước và ngay sau nó. */
+export function runningBalances(wallets, txs) {
+  const out = new Map();
+  const bal = new Map(wallets.map((w) => [w.id, w.opening || 0]));
+  const sorted = [...txs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id))));
+  for (const t of sorted) {
+    const ids = t.type === 'transfer' ? [t.walletId, t.toWalletId] : [t.walletId];
+    const rows = [];
+    for (const id of ids) {
+      if (!bal.has(id)) continue;
+      const before = bal.get(id), after = before + effectOn(t, id);
+      bal.set(id, after);
+      rows.push({ walletId: id, before, after });
+    }
+    if (rows.length) out.set(t.id, rows);
+  }
+  return out;
+}

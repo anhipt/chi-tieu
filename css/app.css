@@ -383,3 +383,10 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .debt-sum b { font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row.debt.done .r-title, .row.debt.done .tx-ic { opacity: .55; }
 .toast { white-space: normal; line-height: 1.35; }
+
+/* ===== Bản 2.3: số dư trước → sau dưới mỗi khoản ===== */
+.tx { flex-wrap: wrap; row-gap: 6px; }
+.tx-bal { flex: 0 0 100%; padding-left: 52px; font-size: 12.5px; color: var(--text-2); display: flex; flex-direction: column; gap: 2px; }
+.tx-bal div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tx-bal span { color: var(--text-3, var(--text-2)); }
+.tx-bal b { color: var(--text); font-weight: 600; }
