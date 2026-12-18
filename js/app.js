@@ -277,7 +277,7 @@ function renderGhi(v) {
       <button class="act" id="act-voice"><i style="background:rgba(61,220,151,.16)">🎙</i>Nói</button>
       <button class="act" id="act-scan"><i style="background:rgba(59,140,255,.16)">🧾</i>Quét ảnh</button>
       <button class="act" id="act-paste"><i style="background:rgba(255,176,32,.16)">📋</i>Dán chữ</button></div>
-    ${picks.length || topupTargets().length ? `<div class="sh"><span>Ghi một chạm</span></div><div class="quick">${topupTargets().map((w) => `<button class="qk topup" data-topup="${w.id}"><i style="background:${w.color || '#ffb020'}2e">${w.icon}</i><span><b>Nạp ${esc(w.name)}</b><em>${esc(topupRouteLabel(w))}</em></span></button>`).join('')}${picks.map((g, i) => { const c = cat(g.categoryId); return `<button class="qk" data-qk="${i}"><i style="background:${c.color}2e">${c.icon}</i><span><b>${esc(g.note || c.name)}</b><em class="num">${formatShort(g.amount)} · ${esc(wallet(g.walletId).name)}</em></span></button>`; }).join('')}</div>` : ''}
+    ${picks.length ? `<div class="sh"><span>Ghi một chạm</span></div><div class="quick">${picks.map((g, i) => { const c = cat(g.categoryId); return `<button class="qk" data-qk="${i}"><i style="background:${c.color}2e">${c.icon}</i><span><b>${esc(g.note || c.name)}</b><em class="num">${formatShort(g.amount)} · ${esc(wallet(g.walletId).name)}</em></span></button>`; }).join('')}</div>` : ''}
     ${showWk ? weekCard(wk) : ''}
     ${showInstall ? `<button class="banner info" id="b-install"><span>📲</span><span class="grow">Cài app: bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"</span><span id="b-install-x">✕</span></button>` : ''}
     ${S.siriPending.length ? `<button class="banner info" id="b-pend"><span>🎙</span><span class="grow">${S.siriPending.length} câu nói chưa có số tiền</span><span>›</span></button>` : ''}
@@ -287,7 +287,6 @@ function renderGhi(v) {
     ${recent.length ? `<div class="sh"><span>Gần đây</span><button class="link" id="see-all">Xem sổ ›</button></div><div class="card">${recent.map(txRow).join('')}</div>` : ''}`;
   bindTxRows(v);
   $$('[data-qk]', v).forEach((b) => (b.onclick = () => quickSave(picks[+b.dataset.qk])));
-  $$('[data-topup]', v).forEach((b) => (b.onclick = () => openTopupSheet(wallet(b.dataset.topup))));
   if ($('#wk-x', v)) $('#wk-x', v).onclick = async () => { S.weekSeen = wk.weekKey; await setMeta('weekSeen', wk.weekKey); render(); };
   $('#act-type').onclick = () => openComposer(false);
   $('#act-voice').addEventListener('pointerdown', (e) => { e.preventDefault(); openComposer(true); });
@@ -434,7 +433,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.5</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.5.1</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
