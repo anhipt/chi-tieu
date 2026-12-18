@@ -4,7 +4,7 @@ import { toLunar } from '../js/lunar.js';
 import { matchRule } from '../js/parse.js';
 import { quickPicks, weekSummary, findDup } from '../js/smart.js';
 import { DEFAULT_CATEGORIES } from '../js/categories.js';
-import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved } from '../js/money.js';
+import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow } from '../js/money.js';
 
 let fail = 0, pass = 0;
 const eq = (name, got, want) => {
@@ -262,5 +262,19 @@ eq('tuần: giữa tuần không hiện', weekSummary(WT, new Date(2026, 11, 17)
 eq('trùng theo mã giao dịch', !!findDup({ type: 'expense', amount: 5, txRef: 'FT123', date: '2026-12-01T10:00' }, [{ type: 'expense', amount: 9, txRef: 'FT123', date: '2026-11-01T10:00' }]), true);
 eq('trùng theo số tiền và giờ lệch 2 phút', !!findDup({ type: 'expense', amount: 50000, date: '2026-12-01T10:00' }, [{ type: 'expense', amount: 50000, date: '2026-12-01T10:02' }]), true);
 eq('khác giờ nhiều thì không trùng', !!findDup({ type: 'expense', amount: 50000, date: '2026-12-01T10:00' }, [{ type: 'expense', amount: 50000, date: '2026-12-01T12:00' }]), false);
+// --- Bản 2.2: khoản nợ ---
+const DL = [{ id: 'd1', name: 'Anh Tuấn', dir: 'owe', base: 2000000 }, { id: 'd2', name: 'Lan', dir: 'lent', base: 500000 }, { id: 'd3', name: 'Thẻ tín dụng', dir: 'owe', base: 5000000 }];
+const dv = (s) => { const r = parseDebt(s, DL, WL, { lastWallet: 'tien-mat', now: NOW }); return r && [r.amount, r.debtId, r.walletId, r.dir, r.flow]; };
+eq('trả nợ anh Tuấn từ momo', dv('trả nợ anh Tuấn 500k từ momo'), [500000, 'd1', 'momo', 'pay', 'out']);
+eq('trả Tuấn, ví mặc định', dv('trả Tuấn 300k'), [300000, 'd1', 'tien-mat', 'pay', 'out']);
+eq('người nợ mình trả vào agribank', dv('Lan trả 200k vào agribank'), [200000, 'd2', 'agribank', 'pay', 'in']);
+eq('vay thêm cộng ví', dv('vay thêm Tuấn 1tr'), [1000000, 'd1', 'tien-mat', 'add', 'in']);
+eq('cho vay thêm trừ ví', dv('cho Lan vay thêm 100k'), [100000, 'd2', 'tien-mat', 'add', 'out']);
+eq('trả nợ thẻ tín dụng', dv('trả nợ thẻ tín dụng 2tr từ agribank'), [2000000, 'd3', 'agribank', 'pay', 'out']);
+eq('không phải nợ', [dv('50 ăn trưa'), dv('trả tiền điện 300k'), dv('Tuấn 50k')], [null, null, null]);
+const DT = [{ type: 'debt', debtId: 'd1', dir: 'pay', flow: 'out', amount: 500000, walletId: 'momo', date: '2026-12-18T10:00' }, { type: 'debt', debtId: 'd1', dir: 'add', flow: 'in', amount: 200000, walletId: 'momo', date: '2026-12-18T11:00' }];
+eq('còn nợ = gốc − trả + vay thêm', debtLeft(DL[0], DT), 1700000);
+eq('trả nợ trừ ví, vay thêm cộng ví', balanceOf({ id: 'momo', opening: 1000000 }, DT), 700000);
+eq('chiều tiền theo loại nợ', [debtFlow('owe', 'pay'), debtFlow('owe', 'add'), debtFlow('lent', 'pay'), debtFlow('lent', 'add')], ['out', 'in', 'in', 'out']);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

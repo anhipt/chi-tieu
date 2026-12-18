@@ -375,3 +375,11 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .row.bt.done .bt-check { background: var(--income); border-color: var(--income); }
 .row.bt .r-main { cursor: pointer; }
 .bt-check.none { background: transparent; border-color: var(--warn); color: var(--warn); }
+
+/* ===== Bản 2.2: khoản nợ ===== */
+.debt-sum { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.debt-sum div { background: var(--surface); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.debt-sum span { font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.debt-sum b { font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.debt.done .r-title, .row.debt.done .tx-ic { opacity: .55; }
+.toast { white-space: normal; line-height: 1.35; }

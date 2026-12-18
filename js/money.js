@@ -14,6 +14,8 @@ const daysIn = (ym) => { const [y, m] = ym.split('-').map(Number); return new Da
 // ---------- Ảnh hưởng của một khoản lên số dư ví ----------
 /** Số tiền khoản t làm thay đổi ví walletId (chuyển ví: trừ ví đi, cộng ví đến). */
 export function effectOn(t, walletId) {
+  // Khoản nợ: flow 'in' là tiền vào ví (vay thêm, được trả nợ), 'out' là tiền ra (trả nợ, cho vay thêm)
+  if (t.type === 'debt') return t.walletId === walletId ? (t.flow === 'in' ? t.amount : -t.amount) : 0;
   if (t.type === 'saving') return t.walletId === walletId ? (t.dir === 'out' ? t.amount : -t.amount) : 0;
   if (t.type === 'transfer') return (t.toWalletId === walletId ? t.amount : 0) - (t.walletId === walletId ? t.amount : 0);
   if (t.walletId !== walletId) return 0;
@@ -250,4 +252,42 @@ export function parseSaving(text, goals, wallets, { lastWallet, now } = {}) {
   const p = parseQuick(text, { now }) || {};
   if (!p.amount || !w) return null;
   return { amount: p.amount, goalId: goal.id, walletId: w.id, dir: /^(rut|lay)$/.test(verb) ? 'out' : 'in', date: p.date };
+}
+
+
+// ---------- Khoản nợ (bản 2.2) ----------
+// debt: { id, name, dir: 'owe' (mình nợ người ta) | 'lent' (người ta nợ mình), base: số nợ lúc ghi }
+// tx type 'debt': { debtId, dir: 'pay' (nợ giảm) | 'add' (nợ tăng), flow: 'in' | 'out' (tiền vào/ra ví) }
+export function debtFlow(debtDir, txDir) { return (debtDir === 'owe') === (txDir === 'add') ? 'in' : 'out'; }
+export function debtLeft(d, txs) {
+  let s = d.base || 0;
+  for (const t of txs) if (t.type === 'debt' && t.debtId === d.id) s += t.dir === 'add' ? t.amount : -t.amount;
+  return s;
+}
+const HONORIFIC = '(?:anh|chi|em|co|chu|bac|ong|ba|ban|thim|di|cau|mo|duong|no)';
+/** "trả nợ anh Tuấn 500k từ momo", "Tuấn trả 300k vào agribank", "vay thêm Tuấn 1tr". Chỉ nhận khoản nợ đã có. */
+export function parseDebt(text, debts, wallets, { lastWallet, now } = {}) {
+  const t = norm(text);
+  if (!debts || !debts.length) return null;
+  const verb = (t.match(/(^|[^a-z0-9])(tra|thu|doi|vay|muon)($|[^a-z0-9])/) || [])[2];
+  if (!verb) return null;
+  let debt = null, dAt = -1, dLen = 0, coreLen = 0;
+  for (const d of debts) {
+    const core = norm(d.name).replace(new RegExp(`^${HONORIFIC}\\s+`), '');
+    if (core.length < 2) continue;
+    const re = new RegExp(`(^|[^a-z0-9])((?:${HONORIFIC}\\s+)?${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})($|[^a-z0-9])`);
+    const m = re.exec(t);
+    if (m && core.length > coreLen) { debt = d; dAt = m.index + m[1].length; dLen = m[2].length; coreLen = core.length; }
+  }
+  if (!debt) return null;
+  const rest = t.slice(0, dAt) + ' '.repeat(dLen) + t.slice(dAt + dLen);
+  const hit = findWallets(rest, wallets)[0];
+  const w = hit ? hit.w : wallets.find((x) => x.id === lastWallet) || wallets[0];
+  // Bỏ tên người và tên ví trước khi đọc số tiền, để số trong tên không bị đọc nhầm
+  let clean = rest;
+  if (hit) clean = clean.slice(0, hit.at) + ' '.repeat(hit.len) + clean.slice(hit.at + hit.len);
+  const p = parseQuick(clean, { now }) || {};
+  if (!p.amount || !w) return null;
+  const dir = /^(vay|muon)$/.test(verb) ? 'add' : 'pay';
+  return { amount: p.amount, debtId: debt.id, walletId: w.id, dir, flow: debtFlow(debt.dir, dir), date: p.date };
 }
