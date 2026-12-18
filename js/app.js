@@ -225,6 +225,7 @@ function render() {
   if (S.tab !== 'ghi') S.comp.open = false;
   v.classList.toggle('has-composer', S.tab === 'ghi' && !!S.comp.open);
   ({ ghi: renderGhi, so: renderSo, vi: renderVi, them: renderThem })[S.tab](v);
+  refreshFinSheet();
   $('#composer-slot').innerHTML = '';
   if (S.tab === 'ghi' && S.comp.open) renderComposer();
 }
@@ -380,38 +381,103 @@ function walletCard(w) {
   const col = /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '#3b8cff';
   return `<button class="wcard" data-w="${w.id}" style="background:linear-gradient(135deg, ${col}, ${lighten(col, 0.28)})"><div class="wc-n">${w.icon} ${esc(w.name)}</div><div><div class="wc-v num">${formatVND(bal)}</div><div class="wc-s ${w.balanceSet ? '' : 'warn'}">${sub}</div></div></button>`;
 }
-function renderVi(v) {
+// Tài chính kiểu Hướng C (bản 2.6): thẻ tài sản ròng + 4 ô. Bấm ô mở danh sách trong một tấm trượt lên;
+// tấm đó tự vẽ lại mỗi khi dữ liệu đổi (sau khi sửa ví, quỹ, nợ...).
+function finNumbers() {
   const total = S.wallets.reduce((s, w) => s + walletBalance(w), 0);
   const savings = S.goals.reduce((s, g) => s + savedOf(g), 0);
+  const open = S.debts.filter((d) => leftOf(d) > 0);
+  const owe = open.filter((d) => d.dir === 'owe').reduce((a, d) => a + leftOf(d), 0);
+  const lent = open.filter((d) => d.dir === 'lent').reduce((a, d) => a + leftOf(d), 0);
+  return { total, savings, owe, lent, net: total + savings + lent - owe };
+}
+function renderVi(v) {
+  const f = finNumbers();
+  const m = monthStats();
+  const target = S.goals.reduce((a, g) => a + (g.target || 0), 0);
+  const gPct = target ? f.savings / target : 0;
+  const bPct = m.bTotal ? m.bSpent / m.bTotal : 0;
+  const top = [...S.wallets].sort((a, b) => walletBalance(b) - walletBalance(a))[0];
+  const debtNet = f.lent - f.owe;
+  const chev = '<span class="fin-chev">›</span>';
+  const tt = topupTargets()[0];
   v.innerHTML = `
-    <div class="hdr"><div class="hello"><span>Tổng tiền trong ví</span><b class="num ${total < 0 ? 'neg' : ''}">${formatVND(total)}</b></div><button class="pill-btn accent" id="bal-scan">${SVG.scan}Quét số dư</button></div>
-    <div class="wcards">${S.wallets.map((w) => [w, walletBalance(w)]).sort((a, b) => b[1] - a[1]).map(([w]) => walletCard(w)).join('')}
-      <button class="wcard add" id="w-add"><div class="wc-n">+ Thêm ví</div><div class="wc-s">Ngân hàng, ví điện tử</div></button>
-      ${S.wallets.some((w) => w.rate) ? '' : '<button class="wcard add" id="w-add-ttt"><div class="wc-n">💰 Túi Thần Tài</div><div class="wc-s">Thêm ví sinh lời, app tự cộng lãi</div></button>'}</div>
-    ${topupTargets().map((w) => `<button class="topup-btn" data-topup="${w.id}"><span class="tb-ic">${w.icon}</span><span class="tb-t"><b>Nạp ${esc(w.name)}</b><em>${esc(topupRouteLabel(w))}</em></span><span class="chev">›</span></button>`).join('')}
-    <div class="sh"><span>Quỹ tiết kiệm${savings ? ` · <span class="num">${formatShort(savings)}</span>` : ''}</span><button class="link" id="g-add">+ Thêm</button></div>
-    ${S.goals.length ? `<div class="tiles">${S.goals.map((g, i) => { const sv = savedOf(g); const pct = g.target ? sv / g.target : 0; const col = GOAL_COLORS[i % GOAL_COLORS.length];
-      return `<button class="tile" data-g="${g.id}"><div class="tile-top"><span class="tile-ic">🐷</span>${g.target ? `<span class="mini-ring">${ring(pct, 46, 5, col, 'var(--surface-2)', Math.min(999, Math.round(pct * 100)) + '%')}</span>` : ''}</div><div class="tile-n">${esc(g.name)}</div><div class="tile-v num">${formatShort(sv)}${g.target ? ' / ' + formatShort(g.target) : ''}</div></button>`; }).join('')}</div>`
-      : '<div class="card"><div class="empty">Chưa có quỹ nào. Bấm <b>+ Thêm</b> để mở quỹ, ví dụ IELTS.</div></div>'}
-    ${debtSection()}
-    <div class="sh"><span>Ngân sách ${VN_MONTH(new Date()).toLowerCase()}${S.budgets.length ? ` · <span class="num">${formatShort(S.budgets.reduce((a, b) => a + b.limit, 0))}</span>` : ''}</span><button class="link" id="b-add">+ Thêm</button></div>
+    <div class="hdr"><div class="hello"><span>Tài chính</span><b>Của ${esc(S.userName ? S.userName.trim().split(/\s+/).pop() : 'bạn')}</b></div><button class="pill-btn accent" id="bal-scan">${SVG.scan}Quét số dư</button></div>
+    <div class="fin-hero"><div class="fh-l">Tài sản ròng</div><div class="fh-v num">${formatVND(f.net)}</div>
+      <div class="fh-chips"><div>Trong ví<b class="num">${formatShort(f.total)}</b></div><div>Tiết kiệm<b class="num">${formatShort(f.savings)}</b></div><div>Nợ ròng<b class="num">${debtNet ? (debtNet < 0 ? '−' : '+') + formatShort(debtNet) : '0'}</b></div></div></div>
+    <div class="fin-grid">
+      <button class="fin-tile" data-fin="vi"><div class="ft-top"><span class="ft-ic" style="background:rgba(59,140,255,.16)">💳</span>${chev}</div><div class="ft-n">Ví</div><div class="ft-v num ${f.total < 0 ? 'neg' : ''}">${formatShort(f.total)}</div><div class="ft-x">${S.wallets.length} ví · bấm để xem</div></button>
+      <button class="fin-tile" data-fin="tk"><div class="ft-top"><span class="ft-ic" style="background:rgba(255,90,138,.16)">🐷</span>${target ? `<span class="ft-ring">${ring(gPct, 44, 5, '#ff5a8a', 'var(--surface-2)', Math.min(999, Math.round(gPct * 100)) + '%')}</span>` : chev}</div><div class="ft-n">Tiết kiệm</div><div class="ft-v num">${formatShort(f.savings)}</div><div class="ft-x">${S.goals.length ? S.goals.length + ' quỹ' : 'Chưa có quỹ'}</div></button>
+      <button class="fin-tile" data-fin="no"><div class="ft-top"><span class="ft-ic" style="background:rgba(255,90,90,.16)">🤝</span>${chev}</div><div class="ft-n">Khoản nợ</div><div class="ft-v num ${f.owe ? 'neg' : ''}">${f.owe ? '−' + formatShort(f.owe) : 'Không nợ'}</div><div class="ft-x">${f.lent ? 'Nợ mình ' + formatShort(f.lent) : S.debts.length ? 'Không ai nợ mình' : 'Chưa ghi khoản nào'}</div></button>
+      <button class="fin-tile" data-fin="kh"><div class="ft-top"><span class="ft-ic" style="background:rgba(255,176,32,.16)">🎯</span>${m.bTotal ? `<span class="ft-ring">${ring(bPct, 44, 5, bPct > 1 ? 'var(--expense)' : '#ffb020', 'var(--surface-2)', Math.round(bPct * 100) + '%')}</span>` : chev}</div><div class="ft-n">Ngân sách</div><div class="ft-v num">${m.bTotal ? `${formatShort(m.bSpent)} / ${formatShort(m.bTotal)}` : 'Chưa đặt'}</div><div class="ft-x">Định kỳ: ${S.recurring.length} khoản</div></button>
+    </div>
+    <div class="fin-btns">${tt ? `<button class="fin-btn pri" data-topup="${tt.id}">${tt.icon} Nạp ${esc(tt.name)}</button>` : '<button class="fin-btn pri" id="w-add-ttt">💰 Thêm Túi Thần Tài</button>'}<button class="fin-btn" id="fin-tr">⇄ Chuyển ví</button></div>`;
+  $('#bal-scan').onclick = startBalanceScan;
+  $$('[data-fin]', v).forEach((b) => (b.onclick = () => openFinSheet(b.dataset.fin)));
+  bindFin(v);
+}
+const FIN_TITLE = { vi: 'Ví', tk: 'Tiết kiệm', no: 'Khoản nợ', kh: 'Ngân sách' };
+function finHtml(kind) {
+  if (kind === 'vi') {
+    const f = finNumbers();
+    const ws = S.wallets.map((w) => [w, walletBalance(w)]).sort((a, b) => b[1] - a[1]);
+    const tt = topupTargets();
+    return `<div class="fin-sum"><span>Tổng tiền trong ví</span><b class="num ${f.total < 0 ? 'neg' : ''}">${formatVND(f.total)}</b></div>
+      <div class="card">${ws.map(([w, bal]) => { const col = /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '#3b8cff';
+        const sub = !w.balanceSet ? 'Chưa nhập số dư' : w.rate ? `Lãi ${String(w.rate).replace('.', ',')}%/năm` : `${walletTxCount(w)} khoản đã ghi`;
+        return `<button class="row" data-w="${w.id}"><div class="tx-ic" style="background:${col}33">${w.icon}</div><div class="r-main"><div class="r-title">${esc(w.name)}</div><div class="r-sub ${w.balanceSet ? '' : 'warn'}">${sub}</div></div><div class="num fin-amt ${bal < 0 ? 'neg' : ''}">${formatVND(bal)}</div><span class="chev">›</span></button>`; }).join('')}
+        <button class="row" id="w-add"><div class="tx-ic" style="background:var(--surface-2)">＋</div><div class="r-main"><div class="r-title" style="color:var(--accent)">Thêm ví</div><div class="r-sub">Ngân hàng, ví điện tử</div></div></button>
+        ${tt.length ? '' : '<button class="row" id="w-add-ttt"><div class="tx-ic" style="background:rgba(255,176,32,.16)">💰</div><div class="r-main"><div class="r-title" style="color:var(--accent)">Thêm Túi Thần Tài</div><div class="r-sub">Ví sinh lời, app tự cộng lãi mỗi ngày</div></div></button>'}</div>
+      ${tt.map((w) => `<button class="topup-btn" data-topup="${w.id}"><span class="tb-ic">${w.icon}</span><span class="tb-t"><b>Nạp ${esc(w.name)}</b><em>${esc(topupRouteLabel(w))}</em></span><span class="chev">›</span></button>`).join('')}
+      <button class="topup-btn" id="fin-tr"><span class="tb-ic" style="background:rgba(59,140,255,.16)">⇄</span><span class="tb-t"><b>Chuyển tiền giữa các ví</b><em>Không tính là thu hay chi</em></span><span class="chev">›</span></button>
+      <p class="note" style="padding:12px 4px 0">Bấm vào một ví để sửa số dư, đối soát với số dư thật hoặc xem lịch sử ví.</p>`;
+  }
+  if (kind === 'tk') {
+    const savings = S.goals.reduce((s, g) => s + savedOf(g), 0);
+    return `<div class="fin-sum"><span>Đang để dành</span><b class="num">${formatVND(savings)}</b></div>
+      ${S.goals.length ? `<div class="tiles">${S.goals.map((g, i) => { const sv = savedOf(g); const pct = g.target ? sv / g.target : 0; const col = GOAL_COLORS[i % GOAL_COLORS.length];
+        return `<button class="tile" data-g="${g.id}"><div class="tile-top"><span class="tile-ic">🐷</span>${g.target ? `<span class="mini-ring">${ring(pct, 46, 5, col, 'var(--surface-2)', Math.min(999, Math.round(pct * 100)) + '%')}</span>` : ''}</div><div class="tile-n">${esc(g.name)}</div><div class="tile-v num">${formatShort(sv)}${g.target ? ' / ' + formatShort(g.target) : ''}</div></button>`; }).join('')}</div>`
+      : '<div class="card"><div class="empty">Chưa có quỹ nào. Bấm <b>+ Quỹ</b> để mở quỹ, ví dụ IELTS.</div></div>'}
+      <p class="note" style="padding:12px 4px 0">Bấm vào quỹ để bỏ thêm hoặc rút ra, chọn ví lấy tiền hoặc ví nhận tiền.</p>`;
+  }
+  if (kind === 'no') return debtSection().replace(/^<div class="sh"><span>Khoản nợ<\/span><button class="link" id="d-add">\+ Thêm<\/button><\/div>/, '');
+  return `<div class="sh"><span>Ngân sách ${VN_MONTH(new Date()).toLowerCase()}${S.budgets.length ? ` · <span class="num">${formatShort(S.budgets.reduce((a, b) => a + b.limit, 0))}</span>` : ''}</span><button class="link" id="b-add">+ Thêm</button></div>
     <div class="card">${S.budgets.length ? S.budgets.map((b) => budgetRow(b)).join('') : '<div class="empty">Chưa đặt ngân sách. Ví dụ Ăn uống 3 triệu một tháng.</div>'}</div>
     <div class="sh"><span>Khoản định kỳ hằng tháng</span><button class="link" id="r-add">+ Thêm</button></div>
     <div class="card">${S.recurring.length ? S.recurring.map(recRow).join('') : '<div class="empty">Chưa có. Ví dụ phí quản lý tài khoản ngân hàng.</div>'}</div>`;
-  $$('[data-w]', v).forEach((b) => (b.onclick = () => openWalletSheet(wallet(b.dataset.w))));
-  $('#w-add').onclick = () => openWalletSheet(null);
-  $('#bal-scan').onclick = startBalanceScan;
-  if ($('#w-add-ttt')) $('#w-add-ttt').onclick = () => openWalletSheet(null, { name: 'Túi Thần Tài', icon: '💰', color: '#ffb020', saving: true });
-  $('#r-add').onclick = () => openRecurringSheet(null);
-  $$('[data-rec]', v).forEach((b) => (b.onclick = () => openRecurringSheet(S.recurring.find((r) => r.id === b.dataset.rec))));
-  $('#b-add').onclick = () => openBudgetSheet(null);
-  $$('[data-budget]', v).forEach((b) => (b.onclick = () => openBudgetSheet(S.budgets.find((x) => x.id === b.dataset.budget))));
-  $$('[data-g]', v).forEach((b) => (b.onclick = () => openGoalSheet(S.goals.find((g) => g.id === b.dataset.g))));
-  $('#g-add').onclick = () => openGoalSheet(null);
-  $('#d-add').onclick = () => openDebtSheet(null);
-  $$('[data-topup]', v).forEach((b) => (b.onclick = () => openTopupSheet(wallet(b.dataset.topup))));
-  $$('[data-debt]', v).forEach((b) => (b.onclick = () => openDebtSheet(debt(b.dataset.debt))));
-  if ($('#d-done')) $('#d-done').onclick = () => { S.showDoneDebts = !S.showDoneDebts; render(); };
+}
+/** Gắn nút cho mọi phần của Tài chính có mặt trong el (trang chính hoặc tấm danh sách). */
+function bindFin(el) {
+  const on = (sel, fn) => { const b = $(sel, el); if (b) b.onclick = fn; };
+  $$('[data-w]', el).forEach((b) => (b.onclick = () => openWalletSheet(wallet(b.dataset.w))));
+  on('#w-add', () => openWalletSheet(null));
+  on('#w-add-ttt', () => openWalletSheet(null, { name: 'Túi Thần Tài', icon: '💰', color: '#ffb020', saving: true }));
+  on('#fin-tr', () => { const a = S.lastWallet, b = (S.wallets.find((w) => w.id !== a) || {}).id; openTxSheet({ type: 'transfer', amount: 0, walletId: a, toWalletId: b, date: toLocalISO(new Date()), note: '', party: '' }, { isNew: true }); });
+  $$('[data-topup]', el).forEach((b) => (b.onclick = () => openTopupSheet(wallet(b.dataset.topup))));
+  on('#r-add', () => openRecurringSheet(null));
+  $$('[data-rec]', el).forEach((b) => (b.onclick = () => openRecurringSheet(S.recurring.find((r) => r.id === b.dataset.rec))));
+  on('#b-add', () => openBudgetSheet(null));
+  $$('[data-budget]', el).forEach((b) => (b.onclick = () => openBudgetSheet(S.budgets.find((x) => x.id === b.dataset.budget))));
+  $$('[data-g]', el).forEach((b) => (b.onclick = () => openGoalSheet(S.goals.find((g) => g.id === b.dataset.g))));
+  $$('[data-debt]', el).forEach((b) => (b.onclick = () => openDebtSheet(debt(b.dataset.debt))));
+  on('#d-done', () => { S.showDoneDebts = !S.showDoneDebts; refreshFinSheet(); });
+}
+function openFinSheet(kind) {
+  const right = { vi: '+ Ví', tk: '+ Quỹ', no: '+ Nợ' }[kind] || null;
+  const api = openSheet({
+    title: FIN_TITLE[kind], left: 'Xong', right,
+    body: `<div id="fin-body"></div>`,
+    onRight() { if (kind === 'vi') openWalletSheet(null); else if (kind === 'tk') openGoalSheet(null); else openDebtSheet(null); },
+    onClose() { if (S.finSheet && S.finSheet.api === api) S.finSheet = null; },
+  });
+  S.finSheet = { kind, api };
+  refreshFinSheet();
+}
+function refreshFinSheet() {
+  const fs = S.finSheet; if (!fs) return;
+  const box = $('#fin-body', fs.api.el); if (!box) { S.finSheet = null; return; }
+  box.innerHTML = finHtml(fs.kind);
+  bindFin(box);
 }
 
 // ---------- Tiện ích: ô, mỗi ô mở một phần ----------
@@ -433,7 +499,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.5.1</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.6</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
