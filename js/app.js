@@ -63,6 +63,17 @@ async function load() {
   S.recurring = await getMeta('recurring', []);
   S.debts = await getMeta('debts', []);
   S.topup = await getMeta('topup', {});
+  S.siriPending = await getMeta('siriPending', []);
+  // Bản 2.5: khoản từ Siri không có số tiền trước đây vào sổ thành "Thiếu số tiền". Chuyển sang danh sách câu nói chờ xem, câu nhắc tối thì bỏ.
+  if (!(await getMeta('mig25', false))) {
+    const bad = S.txs.filter((t) => t.source === 'siri' && !t.amount && t.type !== 'transfer');
+    for (const t of bad) {
+      if (!isReminderText(t.raw || t.note) && !S.siriPending.some((x) => x.id === t.id)) S.siriPending.push({ id: t.id, text: t.raw || t.note || '', created: t.createdAt || Date.parse(t.date), walletId: t.walletId });
+      await db.del('tx', t.id);
+    }
+    if (bad.length) S.txs = S.txs.filter((t) => !bad.includes(t));
+    await setMeta('siriPending', S.siriPending); await setMeta('mig25', true);
+  }
   S.lastWallet = await getMeta('lastWallet', 'tien-mat');
   S.userName = await getMeta('userName', '');
   S.weekSeen = await getMeta('weekSeen', '');
@@ -269,6 +280,7 @@ function renderGhi(v) {
     ${picks.length || topupTargets().length ? `<div class="sh"><span>Ghi một chạm</span></div><div class="quick">${topupTargets().map((w) => `<button class="qk topup" data-topup="${w.id}"><i style="background:${w.color || '#ffb020'}2e">${w.icon}</i><span><b>Nạp ${esc(w.name)}</b><em>${esc(topupRouteLabel(w))}</em></span></button>`).join('')}${picks.map((g, i) => { const c = cat(g.categoryId); return `<button class="qk" data-qk="${i}"><i style="background:${c.color}2e">${c.icon}</i><span><b>${esc(g.note || c.name)}</b><em class="num">${formatShort(g.amount)} · ${esc(wallet(g.walletId).name)}</em></span></button>`; }).join('')}</div>` : ''}
     ${showWk ? weekCard(wk) : ''}
     ${showInstall ? `<button class="banner info" id="b-install"><span>📲</span><span class="grow">Cài app: bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"</span><span id="b-install-x">✕</span></button>` : ''}
+    ${S.siriPending.length ? `<button class="banner info" id="b-pend"><span>🎙</span><span class="grow">${S.siriPending.length} câu nói chưa có số tiền</span><span>›</span></button>` : ''}
     ${review.length ? `<button class="banner" id="b-review"><span>⚠️</span><span class="grow">${review.length} khoản cần xem lại</span><span>›</span></button>` : ''}
     <div class="sh"><span>Hôm nay</span><span class="num ${daySum < 0 ? 'neg' : daySum > 0 ? 'pos' : 'muted'}">${formatVND(daySum, daySum !== 0)}</span></div>
     <div class="card">${todayTx.length ? todayTx.map(txRow).join('') : `<div class="empty">Chưa ghi khoản nào hôm nay.<br>Bấm <b>+</b> rồi gõ <b>50 ăn trưa</b>, hoặc <b>Quét ảnh</b> chuyển khoản.</div>`}</div>
@@ -285,6 +297,7 @@ function renderGhi(v) {
   $('#hero').onclick = () => (m.bTotal ? setTab('vi') : openBudgetSheet(null));
   if ($('#see-all')) $('#see-all').onclick = () => setTab('so');
   if (review.length) $('#b-review').onclick = openReview;
+  if ($('#b-pend')) $('#b-pend').onclick = openPendingSheet;
   if (showInstall) $('#b-install').onclick = (e) => { if (e.target.id === 'b-install-x') { localStorage.setItem('hideInstall', '1'); render(); } else setTab('them'); };
 }
 
@@ -421,7 +434,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.4</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.5</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -470,9 +483,10 @@ function renderThem(v) {
           <li>Đặt <b>Lúc 21:00</b>, Lặp lại <b>Mỗi ngày</b>.</li>
           <li>Tắt <b>Xác nhận trước khi chạy</b> (iOS cũ: chọn <b>Chạy ngay lập tức</b>). Thông báo bật hay tắt đều được.</li>
           <li>Gõ <b>Hiển thị thông báo</b> vào ô <b>Tìm kiếm</b> ở dưới, chọn nó, rồi gõ: <b>Ghi chi tiêu hôm nay nha</b>. (iOS cũ: chọn Tự động hoá trống mới rồi thêm tác vụ.)</li>
-          <li>Muốn Siri hỏi luôn thì tìm <b>Chạy phím tắt</b> thay cho bước trên, chọn <b>Ghi chi</b>.</li>
+          <li>Chỉ để một tác vụ thông báo này. Đừng thêm <b>Chạy phím tắt</b> Ghi chi vào sau, vì câu thông báo sẽ bị gửi nhầm thành một khoản.</li>
           <li>Bấm <b>‹</b> ở góc trên để lưu.</li>
         </ol>
+        <p class="note">Thấy thông báo thì gõ 2 lần mặt lưng hoặc nói "Hey Siri, Ghi chi" rồi đọc khoản chi.</p>
         <p class="note">Tóm tắt tuần hiện ở Tổng quan vào thứ 7, Chủ nhật (tuần này) và thứ 2 (tuần trước): chi nhiều nhất vào đâu, so với tuần trước, mục nào sắp vượt ngân sách.</p></div>` }),
     backup: () => openSheet({ title: 'Sao lưu dữ liệu', left: 'Xong',
       body: `<div class="section-h" style="margin-top:0"><span>Tự sao lưu lên GitHub</span></div><div class="card" id="cloud-card"><div class="row"><div class="r-main"><div class="r-sub">Đang kiểm tra…</div></div></div></div>
@@ -1806,11 +1820,33 @@ function openBudgetSheet(b) {
 // ================= Hộp thư Siri =================
 const WALLET_WORDS = [['momo', /\bmomo\b/i], ['agribank', /\bagri(bank)?\b/i], ['tien-mat', /ti[eề]n m[aặ]t/i]];
 let pulling = false;
+const REMINDER_RE = /ghi chi tieu hom nay|nho ghi chi tieu|ghi so chi tieu/;
+function isReminderText(text) { return REMINDER_RE.test(stripVN(String(text || '')).toLowerCase().replace(/\s+/g, ' ')); }
+function openPendingSheet() {
+  const row = (x) => `<div class="row pend" data-pend="${esc(x.id)}"><div class="tx-ic unknown">🎙</div><div class="r-main" data-pe="${esc(x.id)}"><div class="r-title">${esc(x.text)}</div><div class="r-sub">${(() => { const d = new Date(x.created); return `${pad(d.getHours())}:${pad(d.getMinutes())} ${d.getDate()}/${d.getMonth() + 1}`; })()} · bấm để nhập tiền</div></div><button class="pill-btn" data-pdrop="${esc(x.id)}">Bỏ</button></div>`;
+  openSheet({
+    title: 'Chưa có số tiền', left: 'Đóng',
+    body: `<p class="note" style="padding:0 4px 10px">Siri gửi về những câu này nhưng không có số tiền nên app chưa ghi vào sổ. Bấm vào câu để nhập số tiền, hoặc bấm Bỏ.</p><div class="card" id="pend-list">${S.siriPending.map(row).join('')}</div>`,
+    onMount(el, api) {
+      const drop = async (id) => { S.siriPending = S.siriPending.filter((x) => x.id !== id); await setMeta('siriPending', S.siriPending); };
+      const bind = () => {
+        $$('[data-pdrop]', el).forEach((b) => (b.onclick = async () => { await drop(b.dataset.pdrop); if (!S.siriPending.length) { api.close(); render(); return; } $('#pend-list', el).innerHTML = S.siriPending.map(row).join(''); bind(); render(); }));
+        $$('[data-pe]', el).forEach((b) => (b.onclick = () => {
+          const x = S.siriPending.find((y) => y.id === b.dataset.pe); if (!x) return;
+          openTxSheet({ type: 'expense', amount: 0, walletId: x.walletId || S.lastWallet, date: toLocalISO(new Date(x.created)), note: x.text, party: '', source: 'siri', raw: x.text }, { isNew: true,
+            async afterSave() { await drop(x.id); if (!S.siriPending.length) api.close(); else { $('#pend-list', el).innerHTML = S.siriPending.map(row).join(''); bind(); } render(); } });
+        }));
+      };
+      bind();
+    },
+  });
+}
+
 async function pullInbox() {
   if (pulling || document.hidden) return;
   pulling = true;
   try {
-    let n = 0;
+    let n = 0, pend = 0;
     const save = async (items) => {
       const done = [];
       for (const it of items) {
@@ -1842,6 +1878,12 @@ async function pullInbox() {
           }
           const when = toLocalISO(new Date(it.created));
           const p = parseQuick(text, { now: when, categories: S.cats, rules: S.rules }) || { amount: 0, type: 'expense', note: text, categoryId: null };
+          if (!p.amount) {
+            // Câu không có số tiền (vd câu nhắc tối bị chuyển nhầm vào Ghi chi): không ghi vào sổ.
+            // Câu nhắc của chính app thì bỏ luôn; câu khác để ở mục "câu nói chưa có số tiền" cho người dùng xem.
+            if (!isReminderText(it.text) && !S.siriPending.some((x) => x.id === id)) { S.siriPending.push({ id, text: it.text, created: it.created, walletId }); await setMeta('siriPending', S.siriPending); pend++; }
+            done.push(it.id); continue;
+          }
           const t = { id, createdAt: it.created, type: p.type, amount: p.amount || 0, categoryId: p.categoryId, walletId,
             date: p.date && p.date.slice(0, 10) !== when.slice(0, 10) ? p.date : when, note: p.note || it.text, party: '', source: it.source || 'siri', raw: it.text };
           await db.put('tx', t);
@@ -1852,9 +1894,11 @@ async function pullInbox() {
       sortTx();
       return done;
     };
-    try { n += await ghPull(save); } catch (e) { /* mất mạng hoặc mã hỏng thì lần sau kéo */ }
-    try { n += await inboxPull(save); } catch (e) { /* như trên */ }
-    if (n) { toast(`Đã kéo về ${n} khoản từ Siri`); render(); }
+    const before = S.txs.length;
+    try { await ghPull(save); } catch (e) { /* mất mạng hoặc mã hỏng thì lần sau kéo */ }
+    try { await inboxPull(save); } catch (e) { /* như trên */ }
+    n = S.txs.length - before;
+    if (n || pend) { toast(n ? `Đã kéo về ${n} khoản từ Siri${pend ? `, ${pend} câu chưa có số tiền` : ''}` : `${pend} câu nói với Siri chưa có số tiền, xem ở Tổng quan`); render(); }
   } catch (e) { /* bỏ qua */ }
   finally { pulling = false; }
 }
@@ -1944,7 +1988,7 @@ async function renderGhCard() {
     <ol class="steps" style="padding-top:12px">
       <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>. Mỗi tác vụ dưới đây: gõ tên vào ô <b>Tìm kiếm</b> ở dưới rồi chọn.</li>
       <li>Thêm <b>Đọc chính tả văn bản</b> (Dictate Text), mục Ngôn ngữ chọn <b>Tiếng Việt</b>.</li>
-      <li>Thêm <b>Nhận nội dung của URL</b> (Get Contents of URL), dán <b>địa chỉ URL</b> ở trên. Mở rộng tác vụ: Phương thức <b>POST</b>. Tiêu đề thêm 2 dòng: <b>Authorization</b> = dán <b>mã khoá</b>; <b>Accept</b> = application/vnd.github+json. Nội dung yêu cầu chọn <b>JSON</b>, thêm trường Văn bản tên <b>title</b>, giá trị chọn biến <b>Văn bản đã đọc chính tả</b>.</li>
+      <li>Thêm <b>Nhận nội dung của URL</b> (Get Contents of URL), dán <b>địa chỉ URL</b> ở trên. Mở rộng tác vụ: Phương thức <b>POST</b>. Tiêu đề thêm 2 dòng: <b>Authorization</b> = dán <b>mã khoá</b>; <b>Accept</b> = application/vnd.github+json. Nội dung yêu cầu chọn <b>JSON</b>, thêm trường Văn bản tên <b>title</b>, giá trị chọn biến <b>Văn bản đã đọc chính tả</b> (đừng chọn Đầu vào phím tắt).</li>
       <li>Thêm <b>Đọc văn bản</b> (Speak Text), gõ "Đã ghi" rồi chèn biến <b>Văn bản đã đọc chính tả</b>.</li>
       <li>Thử: nói <b>"Hey Siri, Ghi chi"</b>, rồi nói <b>"50 ăn trưa"</b>. Mở app là khoản đó vào sổ.</li>
     </ol>
@@ -2069,7 +2113,7 @@ async function renderSiriCard() {
     <ol class="steps" style="padding-top:12px">
       <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>. Mỗi tác vụ dưới đây: gõ tên vào ô <b>Tìm kiếm</b> ở dưới rồi chọn.</li>
       <li>Thêm <b>Đọc chính tả văn bản</b> (Dictate Text), mục Ngôn ngữ chọn <b>Tiếng Việt</b>.</li>
-      <li>Thêm <b>Nhận nội dung của URL</b> (Get Contents of URL), dán <b>địa chỉ URL</b> ở trên. Mở rộng tác vụ: Phương thức <b>POST</b>; Tiêu đề thêm khoá <b>Authorization</b>, giá trị dán <b>mã khoá</b>; Nội dung yêu cầu chọn <b>JSON</b>, thêm trường Văn bản tên <b>text</b>, giá trị chọn biến <b>Văn bản đã đọc chính tả</b>.</li>
+      <li>Thêm <b>Nhận nội dung của URL</b> (Get Contents of URL), dán <b>địa chỉ URL</b> ở trên. Mở rộng tác vụ: Phương thức <b>POST</b>; Tiêu đề thêm khoá <b>Authorization</b>, giá trị dán <b>mã khoá</b>; Nội dung yêu cầu chọn <b>JSON</b>, thêm trường Văn bản tên <b>text</b>, giá trị chọn biến <b>Văn bản đã đọc chính tả</b> (đừng chọn Đầu vào phím tắt).</li>
       <li>Thêm <b>Đọc văn bản</b> (Speak Text) với <b>Nội dung của URL</b>.</li>
       <li>Thử: nói <b>"Hey Siri, Ghi chi"</b>, rồi nói <b>"50 ăn trưa"</b>. Siri đọc lại khoản vừa ghi.</li>
     </ol>
