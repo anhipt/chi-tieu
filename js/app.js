@@ -62,6 +62,7 @@ async function load() {
   S.budgets = await getMeta('budgets', []);
   S.recurring = await getMeta('recurring', []);
   S.debts = await getMeta('debts', []);
+  S.topup = await getMeta('topup', {});
   S.lastWallet = await getMeta('lastWallet', 'tien-mat');
   S.userName = await getMeta('userName', '');
   S.weekSeen = await getMeta('weekSeen', '');
@@ -185,8 +186,10 @@ function txRow(t) {
   if (t.type === 'transfer') {
     const a = wallet(t.walletId), b = wallet(t.toWalletId);
     const route = `${a ? a.name : '?'} → ${b ? b.name : '?'}`;
-    const sub = [t.date.slice(11, 16), t.note ? route : ''].filter(Boolean).join(' · ');
-    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(t.note || route)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Chuyển ví</span></div>${balLine(t)}</button>`;
+    const vw = t.source === 'topup' && wallet(t.via);
+    const title = t.source === 'topup' ? `Nạp ${b ? b.name : '?'}` : t.note || route;
+    const sub = [t.date.slice(11, 16), t.source === 'topup' ? `từ ${a ? a.name : '?'}${vw ? ' qua ' + vw.name : ''}` : t.note ? route : ''].filter(Boolean).join(' · ');
+    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(title)}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Chuyển ví</span></div>${balLine(t)}</button>`;
   }
   const c = cat(t.categoryId);
   const w = wallet(t.walletId);
@@ -263,7 +266,7 @@ function renderGhi(v) {
       <button class="act" id="act-voice"><i style="background:rgba(61,220,151,.16)">🎙</i>Nói</button>
       <button class="act" id="act-scan"><i style="background:rgba(59,140,255,.16)">🧾</i>Quét ảnh</button>
       <button class="act" id="act-paste"><i style="background:rgba(255,176,32,.16)">📋</i>Dán chữ</button></div>
-    ${picks.length ? `<div class="sh"><span>Ghi một chạm</span></div><div class="quick">${picks.map((g, i) => { const c = cat(g.categoryId); return `<button class="qk" data-qk="${i}"><i style="background:${c.color}2e">${c.icon}</i><span><b>${esc(g.note || c.name)}</b><em class="num">${formatShort(g.amount)} · ${esc(wallet(g.walletId).name)}</em></span></button>`; }).join('')}</div>` : ''}
+    ${picks.length || topupTargets().length ? `<div class="sh"><span>Ghi một chạm</span></div><div class="quick">${topupTargets().map((w) => `<button class="qk topup" data-topup="${w.id}"><i style="background:${w.color || '#ffb020'}2e">${w.icon}</i><span><b>Nạp ${esc(w.name)}</b><em>${esc(topupRouteLabel(w))}</em></span></button>`).join('')}${picks.map((g, i) => { const c = cat(g.categoryId); return `<button class="qk" data-qk="${i}"><i style="background:${c.color}2e">${c.icon}</i><span><b>${esc(g.note || c.name)}</b><em class="num">${formatShort(g.amount)} · ${esc(wallet(g.walletId).name)}</em></span></button>`; }).join('')}</div>` : ''}
     ${showWk ? weekCard(wk) : ''}
     ${showInstall ? `<button class="banner info" id="b-install"><span>📲</span><span class="grow">Cài app: bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"</span><span id="b-install-x">✕</span></button>` : ''}
     ${review.length ? `<button class="banner" id="b-review"><span>⚠️</span><span class="grow">${review.length} khoản cần xem lại</span><span>›</span></button>` : ''}
@@ -272,6 +275,7 @@ function renderGhi(v) {
     ${recent.length ? `<div class="sh"><span>Gần đây</span><button class="link" id="see-all">Xem sổ ›</button></div><div class="card">${recent.map(txRow).join('')}</div>` : ''}`;
   bindTxRows(v);
   $$('[data-qk]', v).forEach((b) => (b.onclick = () => quickSave(picks[+b.dataset.qk])));
+  $$('[data-topup]', v).forEach((b) => (b.onclick = () => openTopupSheet(wallet(b.dataset.topup))));
   if ($('#wk-x', v)) $('#wk-x', v).onclick = async () => { S.weekSeen = wk.weekKey; await setMeta('weekSeen', wk.weekKey); render(); };
   $('#act-type').onclick = () => openComposer(false);
   $('#act-voice').addEventListener('pointerdown', (e) => { e.preventDefault(); openComposer(true); });
@@ -372,6 +376,7 @@ function renderVi(v) {
     <div class="wcards">${S.wallets.map((w) => [w, walletBalance(w)]).sort((a, b) => b[1] - a[1]).map(([w]) => walletCard(w)).join('')}
       <button class="wcard add" id="w-add"><div class="wc-n">+ Thêm ví</div><div class="wc-s">Ngân hàng, ví điện tử</div></button>
       ${S.wallets.some((w) => w.rate) ? '' : '<button class="wcard add" id="w-add-ttt"><div class="wc-n">💰 Túi Thần Tài</div><div class="wc-s">Thêm ví sinh lời, app tự cộng lãi</div></button>'}</div>
+    ${topupTargets().map((w) => `<button class="topup-btn" data-topup="${w.id}"><span class="tb-ic">${w.icon}</span><span class="tb-t"><b>Nạp ${esc(w.name)}</b><em>${esc(topupRouteLabel(w))}</em></span><span class="chev">›</span></button>`).join('')}
     <div class="sh"><span>Quỹ tiết kiệm${savings ? ` · <span class="num">${formatShort(savings)}</span>` : ''}</span><button class="link" id="g-add">+ Thêm</button></div>
     ${S.goals.length ? `<div class="tiles">${S.goals.map((g, i) => { const sv = savedOf(g); const pct = g.target ? sv / g.target : 0; const col = GOAL_COLORS[i % GOAL_COLORS.length];
       return `<button class="tile" data-g="${g.id}"><div class="tile-top"><span class="tile-ic">🐷</span>${g.target ? `<span class="mini-ring">${ring(pct, 46, 5, col, 'var(--surface-2)', Math.min(999, Math.round(pct * 100)) + '%')}</span>` : ''}</div><div class="tile-n">${esc(g.name)}</div><div class="tile-v num">${formatShort(sv)}${g.target ? ' / ' + formatShort(g.target) : ''}</div></button>`; }).join('')}</div>`
@@ -392,6 +397,7 @@ function renderVi(v) {
   $$('[data-g]', v).forEach((b) => (b.onclick = () => openGoalSheet(S.goals.find((g) => g.id === b.dataset.g))));
   $('#g-add').onclick = () => openGoalSheet(null);
   $('#d-add').onclick = () => openDebtSheet(null);
+  $$('[data-topup]', v).forEach((b) => (b.onclick = () => openTopupSheet(wallet(b.dataset.topup))));
   $$('[data-debt]', v).forEach((b) => (b.onclick = () => openDebtSheet(debt(b.dataset.debt))));
   if ($('#d-done')) $('#d-done').onclick = () => { S.showDoneDebts = !S.showDoneDebts; render(); };
 }
@@ -415,7 +421,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.3</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.4</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -433,7 +439,7 @@ function renderThem(v) {
         <p class="note">Nhiều ảnh một lúc: bấm <b>Quét ảnh</b>, chọn nhiều ảnh. App đọc lần lượt, cho xem lại rồi lưu một lượt, khoản trùng bỏ chọn sẵn.</p>
         <p class="note">Phím tắt iPhone (đọc chữ chuẩn hơn): tạo phím tắt "Ghi CK", gán vào chạm 3 lần mặt lưng. Chụp màn hình xong, gõ 3 lần mặt lưng, mở app bấm <b>Dán chữ</b>.</p>
         <ol class="steps">
-          <li>Mở app <b>Phím tắt</b>, bấm dấu <b>+</b>, đặt tên <b>Ghi CK</b>.</li>
+          <li>Mở app <b>Phím tắt</b>, bấm dấu <b>+</b>, đặt tên <b>Ghi CK</b>. Mỗi tác vụ dưới đây: gõ tên vào ô <b>Tìm kiếm</b> ở dưới rồi chọn.</li>
           <li>Thêm tác vụ <b>Tìm ảnh</b> (Find Photos): thêm bộ lọc <b>Là ảnh chụp màn hình</b>, sắp xếp <b>Ngày tạo · Mới nhất trước</b>, bật <b>Giới hạn 1</b>.</li>
           <li>Thêm <b>Trích xuất văn bản từ hình ảnh</b> (Extract Text from Image).</li>
           <li>Thêm <b>Sao chép vào bảng tạm</b> (Copy to Clipboard).</li>
@@ -460,11 +466,12 @@ function renderThem(v) {
     remind: () => openSheet({ title: 'Nhắc ghi buổi tối', left: 'Xong',
       body: `<div class="card"><p class="note" style="padding-top:16px">iPhone tự nhắc mỗi tối bằng app Phím tắt, không cần mở Chi Tiêu.</p>
         <ol class="steps">
-          <li>Mở app <b>Phím tắt</b>, chọn tab <b>Tự động hoá</b>, bấm <b>+</b>.</li>
-          <li>Chọn <b>Thời gian trong ngày</b>: <b>21:00</b>, Lặp lại <b>Hằng ngày</b>, chọn <b>Chạy ngay lập tức</b>, bấm <b>Tiếp</b>.</li>
-          <li>Chọn <b>Tự động hoá trống mới</b>, thêm tác vụ <b>Hiển thị thông báo</b>, gõ: <b>Ghi chi tiêu hôm nay nha</b>.</li>
-          <li>Muốn nói luôn thì thay bằng tác vụ <b>Chạy phím tắt</b> → chọn <b>Ghi chi</b>. Tới 9 giờ, Siri hỏi khoản chi.</li>
-          <li>Bấm <b>Xong</b>.</li>
+          <li>Mở app <b>Phím tắt</b>, chọn tab <b>Tự động hoá</b>, bấm <b>+</b>, chọn <b>Thời gian trong ngày</b>.</li>
+          <li>Đặt <b>Lúc 21:00</b>, Lặp lại <b>Mỗi ngày</b>.</li>
+          <li>Tắt <b>Xác nhận trước khi chạy</b> (iOS cũ: chọn <b>Chạy ngay lập tức</b>). Thông báo bật hay tắt đều được.</li>
+          <li>Gõ <b>Hiển thị thông báo</b> vào ô <b>Tìm kiếm</b> ở dưới, chọn nó, rồi gõ: <b>Ghi chi tiêu hôm nay nha</b>. (iOS cũ: chọn Tự động hoá trống mới rồi thêm tác vụ.)</li>
+          <li>Muốn Siri hỏi luôn thì tìm <b>Chạy phím tắt</b> thay cho bước trên, chọn <b>Ghi chi</b>.</li>
+          <li>Bấm <b>‹</b> ở góc trên để lưu.</li>
         </ol>
         <p class="note">Tóm tắt tuần hiện ở Tổng quan vào thứ 7, Chủ nhật (tuần này) và thứ 2 (tuần trước): chi nhiều nhất vào đâu, so với tuần trước, mục nào sắp vượt ngân sách.</p></div>` }),
     backup: () => openSheet({ title: 'Sao lưu dữ liệu', left: 'Xong',
@@ -1151,6 +1158,59 @@ function openGoalSheet(g) {
       await db.put('goals', o);
       const i = S.goals.findIndex((x) => x.id === o.id); if (i >= 0) S.goals[i] = o; else S.goals.push(o);
       api.close(); render();
+    },
+  });
+}
+
+// ================= Nạp ví sinh lời một chạm =================
+// Ngân hàng → MoMo → Túi Thần Tài ghi thành một khoản chuyển ví: ví nguồn trừ, ví sinh lời cộng.
+// Ví đi qua (MoMo) chỉ là đường đi nên số dư giữ nguyên; tên ví đi qua ghi vào ghi chú.
+const topupTargets = () => S.wallets.filter((w) => w.rate);
+function topupPref(w) {
+  const all = S.topup || {}; const p = all[w.id] || {};
+  const pick = (id, fb) => (id && wallet(id) && id !== w.id ? id : fb);
+  const from = pick(p.from, wallet('agribank') ? 'agribank' : (S.wallets.find((x) => x.id !== w.id && !x.rate) || {}).id);
+  const via = p.via === '' ? '' : pick(p.via, wallet('momo') && from !== 'momo' ? 'momo' : '');
+  return { from, via: via === from ? '' : via };
+}
+function topupRouteLabel(w) {
+  const p = topupPref(w), f = wallet(p.from), v = wallet(p.via);
+  return f ? `Từ ${f.name}${v ? ' qua ' + v.name : ''}` : 'Chọn ví nguồn';
+}
+function openTopupSheet(w) {
+  if (!w) return;
+  const pref = topupPref(w);
+  let from = pref.from, via = pref.via;
+  const others = S.wallets.filter((x) => x.id !== w.id);
+  const pickRow = (id, cur, withNone) => `<div class="wallet-pick" id="${id}">${withNone ? `<button data-w="" class="${!cur ? 'on' : ''}">Không</button>` : ''}${others.map((x) => `<button data-w="${x.id}" class="${x.id === cur ? 'on' : ''}">${x.icon} ${esc(x.name)}</button>`).join('')}</div>`;
+  openSheet({
+    title: `Nạp ${w.name}`, left: 'Huỷ', right: 'Nạp',
+    body: `<div class="card"><div class="field"><label>Số tiền</label>${moneyInput('tp-amt', '')}</div>
+      <div class="tp-chips">${[100000, 200000, 500000, 1000000].map((n) => `<button data-amt="${n}">${formatShort(n)}</button>`).join('')}</div></div>
+      <div class="section-h"><span>Từ ví</span><span class="muted" id="tp-bal"></span></div>
+      <div class="card">${pickRow('tp-from', from, false)}</div>
+      <div class="section-h"><span>Đi qua</span></div>
+      <div class="card">${pickRow('tp-via', via, true)}</div>
+      <p class="note" style="padding:10px 4px 0">Ghi thành một khoản chuyển ví: ví nguồn trừ, ${esc(w.name)} cộng. Ví đi qua chỉ là đường đi nên số dư giữ nguyên. Không tính là thu hay chi. App nhớ lựa chọn cho lần sau.</p>`,
+    onMount(el, api) {
+      api.amt = bindMoney(el, 'tp-amt');
+      const inp = $('#tp-amt', el);
+      setTimeout(() => inp.focus(), 300);
+      $$('[data-amt]', el).forEach((b) => (b.onclick = () => { inp.value = (+b.dataset.amt).toLocaleString('vi-VN').replace(/,/g, '.'); }));
+      const showBal = () => { const f = wallet(from); $('#tp-bal', el).textContent = f ? `Đang có ${formatVND(walletBalance(f))}` : ''; };
+      const bindPick = (id, set) => $$(`#${id} [data-w]`, el).forEach((b) => (b.onclick = () => { set(b.dataset.w); $$(`#${id} button`, el).forEach((x) => x.classList.toggle('on', x === b)); showBal(); }));
+      bindPick('tp-from', (v) => { from = v; if (via === from) { via = ''; $$('#tp-via button', el).forEach((x) => x.classList.toggle('on', x.dataset.w === '')); } });
+      bindPick('tp-via', (v) => { via = v === from ? '' : v; });
+      showBal();
+    },
+    async onRight(api) {
+      const n = Math.abs(api.amt()); if (!n) { toast('Nhập số tiền'); return; }
+      if (!wallet(from)) { toast('Chọn ví nguồn'); return; }
+      const v = wallet(via);
+      const t = await saveTx({ type: 'transfer', amount: n, walletId: from, toWalletId: w.id, via: v ? v.id : '', date: toLocalISO(new Date()), note: `Nạp ${w.name}${v ? ' qua ' + v.name : ''}`, party: '', source: 'topup' });
+      S.topup = { ...(S.topup || {}), [w.id]: { from, via: v ? v.id : '' } }; await setMeta('topup', S.topup);
+      api.close(); render();
+      snack(`Đã nạp ${formatVND(n)} vào ${w.name}. ${w.name} có ${formatVND(walletBalance(w))}`, 'Hoàn tác', async () => { await deleteTx(t.id); render(); toast('Đã bỏ khoản nạp'); });
     },
   });
 }
@@ -1882,7 +1942,7 @@ async function renderGhCard() {
     <button class="row" data-copy="${esc(url)}"><div class="r-main"><div class="r-title">Chép địa chỉ URL</div><div class="r-sub">${esc(url)}</div></div><span class="chev">⧉</span></button>
     <button class="row" data-copy="Bearer ${esc(st.token)}"><div class="r-main"><div class="r-title">Chép mã khoá</div><div class="r-sub">Bearer ${esc(st.token.slice(0, 11))}••••••${esc(st.token.slice(-4))}</div></div><span class="chev">⧉</span></button>
     <ol class="steps" style="padding-top:12px">
-      <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>.</li>
+      <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>. Mỗi tác vụ dưới đây: gõ tên vào ô <b>Tìm kiếm</b> ở dưới rồi chọn.</li>
       <li>Thêm <b>Đọc chính tả văn bản</b> (Dictate Text), mục Ngôn ngữ chọn <b>Tiếng Việt</b>.</li>
       <li>Thêm <b>Nhận nội dung của URL</b> (Get Contents of URL), dán <b>địa chỉ URL</b> ở trên. Mở rộng tác vụ: Phương thức <b>POST</b>. Tiêu đề thêm 2 dòng: <b>Authorization</b> = dán <b>mã khoá</b>; <b>Accept</b> = application/vnd.github+json. Nội dung yêu cầu chọn <b>JSON</b>, thêm trường Văn bản tên <b>title</b>, giá trị chọn biến <b>Văn bản đã đọc chính tả</b>.</li>
       <li>Thêm <b>Đọc văn bản</b> (Speak Text), gõ "Đã ghi" rồi chèn biến <b>Văn bản đã đọc chính tả</b>.</li>
@@ -2007,7 +2067,7 @@ async function renderSiriCard() {
     <button class="row" data-copy="${esc(endpoint)}"><div class="r-main"><div class="r-title">Chép địa chỉ URL</div><div class="r-sub">${esc(endpoint)}</div></div><span class="chev">⧉</span></button>
     <button class="row" data-copy="${esc(header)}"><div class="r-main"><div class="r-title">Chép mã khoá</div><div class="r-sub">Bearer ••••••${esc(st.key.slice(-4))}</div></div><span class="chev">⧉</span></button>
     <ol class="steps" style="padding-top:12px">
-      <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>.</li>
+      <li>Mở app <b>Phím tắt</b>, bấm <b>+</b>, đặt tên <b>Ghi chi</b>. Mỗi tác vụ dưới đây: gõ tên vào ô <b>Tìm kiếm</b> ở dưới rồi chọn.</li>
       <li>Thêm <b>Đọc chính tả văn bản</b> (Dictate Text), mục Ngôn ngữ chọn <b>Tiếng Việt</b>.</li>
       <li>Thêm <b>Nhận nội dung của URL</b> (Get Contents of URL), dán <b>địa chỉ URL</b> ở trên. Mở rộng tác vụ: Phương thức <b>POST</b>; Tiêu đề thêm khoá <b>Authorization</b>, giá trị dán <b>mã khoá</b>; Nội dung yêu cầu chọn <b>JSON</b>, thêm trường Văn bản tên <b>text</b>, giá trị chọn biến <b>Văn bản đã đọc chính tả</b>.</li>
       <li>Thêm <b>Đọc văn bản</b> (Speak Text) với <b>Nội dung của URL</b>.</li>
