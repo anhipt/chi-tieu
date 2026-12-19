@@ -425,3 +425,11 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .fin-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 4px 12px; color: var(--text-2); font-size: 14px; }
 .fin-sum b { color: var(--text); font-size: 20px; }
 .fin-amt { font-weight: 700; font-size: 15px; white-space: nowrap; }
+
+/* 2.7 Tự ghi từ thông báo */
+.tb-row { align-items: flex-start; }
+.tb-row .tx-ic { margin-top: 2px; }
+.tx-ic.tb-ok { background: rgba(61,220,151,.16); color: var(--income, #3ddc97); font-weight: 700; }
+.tb-raw { margin-top: 4px; white-space: normal; word-break: break-word; opacity: .75; font-size: 12px; line-height: 1.35; }
+.r-title.wrap { white-space: normal; }
+.tb-row .r-sub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }

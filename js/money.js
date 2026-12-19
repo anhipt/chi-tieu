@@ -311,3 +311,44 @@ export function runningBalances(wallets, txs) {
   }
   return out;
 }
+
+// ---------- Thông báo của app Agribank, MoMo (bản 2.7) ----------
+// Phím tắt "Khi nhận thông báo" gửi về câu dạng "TB Agribank: <nội dung thông báo>" hoặc "TB MoMo: ...".
+// Chưa có mẫu thật nên đọc kiểu chung: số tiền có dấu +/− hoặc chữ chỉ chiều tiền, số dư sau "SD"/"Số dư", nội dung sau "ND"/"Nội dung".
+const NOTICE_TAG = /^\s*\[?\s*tb\s*[:\-]?\s*(agribank|agri|momo)\s*\]?\s*[:\-]?\s*/i;
+const NOTICE_AMT = /([+\-−]\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?:\s*(?:vnd|vnđ|đồng|dong|đ|₫|d)(?![a-zà-ỹ]))/gi;
+const IN_WORDS = /\b(nhan duoc|da nhan|nhan tien|ban nhan|tien vao|ghi co|cong tien|duoc cong|hoan tien|hoan tra|nap tien thanh cong vao vi|nap thanh cong vao vi|tien ve)\b/;
+const OUT_WORDS = /\b(thanh toan|chuyen tien|da chuyen|chuyen den|chuyen cho|chuyen toi|tru tien|bi tru|ghi no|rut tien|tien ra|da mua|mua hang|nap tien dien thoai|tra tien)\b/;
+export function isNotice(text) { return NOTICE_TAG.test(String(text || '')); }
+export function parseBankNotice(text, { now } = {}) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const tag = t.match(NOTICE_TAG);
+  if (!tag) return null;
+  const app = /momo/i.test(tag[1]) ? 'momo' : 'agribank';
+  const body = t.slice(tag[0].length).trim();
+  const n = norm(body);
+  if (/\botp\b|ma xac thuc|ma xac nhan|mat khau|dang nhap|ma kich hoat/.test(n)) return { app, body: '', skip: 'otp' };
+  const nums = [...body.matchAll(NOTICE_AMT)].map((m) => {
+    const before = norm(body.slice(Math.max(0, m.index - 22), m.index));
+    return { sign: (m[1] || '').trim().replace('−', '-'), value: parseInt(m[2].replace(/[.,]/g, ''), 10), isBal: /(\bsd\b|so du)[^\d]*$/.test(before) };
+  }).filter((x) => x.value > 0);
+  const bal = nums.find((x) => x.isBal);
+  const amt = nums.find((x) => !x.isBal);
+  if (!amt) return { app, body, skip: 'noamount', balance: bal ? bal.value : null };
+  let dir = amt.sign === '+' ? 'in' : amt.sign === '-' ? 'out' : null;
+  const ttt = /tui than tai/.test(n);
+  if (!dir && ttt) dir = /\b(rut|chuyen ve vi|ve vi)\b/.test(n) ? 'in' : /\b(nap|gui|bo vao|chuyen vao|tich luy)\b/.test(n) ? 'out' : null;
+  if (!dir && app === 'momo' && /\bnap (tien )?(thanh cong|vao vi)|\bda nap\b/.test(n) && !/dien thoai|data|the cao/.test(n)) dir = 'in';
+  if (!dir) {
+    const inn = IN_WORDS.test(n), out = OUT_WORDS.test(n);
+    if (inn && !out) dir = 'in'; else if (out && !inn) dir = 'out';
+    else if (inn && out) dir = n.search(IN_WORDS) < n.search(OUT_WORDS) ? 'in' : 'out';
+  }
+  if (!dir) return { app, body, skip: 'nodir', amount: amt.value, balance: bal ? bal.value : null };
+  const nd = (body.match(/(?:\bND|N[ộo]i dung|L[ờo]i nh[ắa]n)\s*[:\-]\s*(.+?)\s*(?:\.\s*(?:SD|S[ốo] d[ưu])\b|$)/i) || [])[1] || '';
+  const END = '(?=\\s*(?:[.,:;]|$|\\d|\\b(?:lúc|luc|vào|vao|với|voi|nội dung|noi dung|ND|SD)\\b))';
+  const party = (body.match(new RegExp((dir === 'in' ? '(?:^|\\s)(?:từ|tu)\\s+' : '(?:^|\\s)(?:cho|tới|toi|đến|den)\\s+') + '([^.,:;\\d]{3,40}?)' + END, 'i')) || [])[1] || '';
+  const d = body.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/), tm = body.match(/(?:^|[^\d])(\d{1,2})[:h](\d{2})(?::\d{2})?(?!\d)/);
+  const date = d ? new Date(+d[3], +d[2] - 1, +d[1], tm ? +tm[1] : 12, tm ? +tm[2] : 0) : (now ? new Date(now) : new Date());
+  return { app, body, ok: true, dir, amount: amt.value, balance: bal ? bal.value : null, content: nd.trim().replace(/[.\s]+$/, ''), party: party.trim(), date, ttt };
+}

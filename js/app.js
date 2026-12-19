@@ -1,13 +1,13 @@
 import { db, getMeta, setMeta, uid, exportAll, importAll, wipeAll, requestPersist } from './db.js';
 import { DEFAULT_CATEGORIES, DEFAULT_WALLETS } from './categories.js';
-import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, matchRule, pad, stripVN } from './parse.js';
+import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toLocalISO, ruleKey, matchRule, guessCategory, pad, stripVN } from './parse.js';
 import { quickPicks, weekSummary, findDup } from './smart.js';
 import { backupNow, autoBackup, peekRemote, restoreFrom } from './backup.js';
 import { toLunar } from './lunar.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
 import { ghPull, ghStatus, ghConnect, ghDisconnect, ghConfig, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
-import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances } from './money.js';
+import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, effectOn } from './money.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -64,6 +64,7 @@ async function load() {
   S.debts = await getMeta('debts', []);
   S.topup = await getMeta('topup', {});
   S.siriPending = await getMeta('siriPending', []);
+  S.tbLog = await getMeta('tbLog', []);
   // Bản 2.5: khoản từ Siri không có số tiền trước đây vào sổ thành "Thiếu số tiền". Chuyển sang danh sách câu nói chờ xem, câu nhắc tối thì bỏ.
   if (!(await getMeta('mig25', false))) {
     const bad = S.txs.filter((t) => t.source === 'siri' && !t.amount && t.type !== 'transfer');
@@ -261,6 +262,7 @@ function renderGhi(v) {
   const weekAgo = dayKey(new Date(Date.now() - 7 * 864e5));
   const recent = S.txs.filter((t) => !t.date.startsWith(today) && t.date.slice(0, 10) >= weekAgo).slice(0, 20);
   const review = S.txs.filter(needsReview);
+  const tbOff = tbMismatch();
   const showInstall = isIOS && !isStandalone() && !localStorage.getItem('hideInstall');
   const m = monthStats(), now = new Date();
   const pct = m.bTotal ? m.bSpent / m.bTotal : 0;
@@ -281,6 +283,7 @@ function renderGhi(v) {
     ${picks.length ? `<div class="sh"><span>Ghi một chạm</span></div><div class="quick">${picks.map((g, i) => { const c = cat(g.categoryId); return `<button class="qk" data-qk="${i}"><i style="background:${c.color}2e">${c.icon}</i><span><b>${esc(g.note || c.name)}</b><em class="num">${formatShort(g.amount)} · ${esc(wallet(g.walletId).name)}</em></span></button>`; }).join('')}</div>` : ''}
     ${showWk ? weekCard(wk) : ''}
     ${showInstall ? `<button class="banner info" id="b-install"><span>📲</span><span class="grow">Cài app: bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"</span><span id="b-install-x">✕</span></button>` : ''}
+    ${tbOff ? `<button class="banner" id="b-tbbal"><span>🏦</span><span class="grow">${esc(wallet(tbOff.walletId).name)} báo số dư ${formatVND(tbOff.bal)}, app tính ${formatVND(tbOff.appBal)}</span><span>›</span></button>` : ''}
     ${S.siriPending.length ? `<button class="banner info" id="b-pend"><span>🎙</span><span class="grow">${S.siriPending.length} câu nói chưa có số tiền</span><span>›</span></button>` : ''}
     ${review.length ? `<button class="banner" id="b-review"><span>⚠️</span><span class="grow">${review.length} khoản cần xem lại</span><span>›</span></button>` : ''}
     <div class="sh"><span>Hôm nay</span><span class="num ${daySum < 0 ? 'neg' : daySum > 0 ? 'pos' : 'muted'}">${formatVND(daySum, daySum !== 0)}</span></div>
@@ -298,6 +301,7 @@ function renderGhi(v) {
   if ($('#see-all')) $('#see-all').onclick = () => setTab('so');
   if (review.length) $('#b-review').onclick = openReview;
   if ($('#b-pend')) $('#b-pend').onclick = openPendingSheet;
+  if (tbOff) $('#b-tbbal').onclick = async () => { tbOff.balDone = true; await setMeta('tbLog', S.tbLog); openReconcileSheet(wallet(tbOff.walletId), walletBalance(wallet(tbOff.walletId)) + (tbOff.bal - tbOff.appBal)); render(); };
   if (showInstall) $('#b-install').onclick = (e) => { if (e.target.id === 'b-install-x') { localStorage.setItem('hideInstall', '1'); render(); } else setTab('them'); };
 }
 
@@ -487,6 +491,7 @@ function renderThem(v) {
     ['name', '👤', 'Tên của bạn', S.userName || 'Chưa đặt', 'rgba(124,108,255,.18)'],
     ['siri', '🎙', 'Ghi bằng Siri', 'Hộp thư GitHub', 'rgba(61,220,151,.16)'],
     ['scan', '🧾', 'Quét ảnh', 'Chuyển khoản, số dư', 'rgba(59,140,255,.16)'],
+    ['tb', '🏦', 'Tự ghi thông báo', S.tbLog.length ? `${S.tbLog.filter((e) => e.kind === 'ok').length} khoản đã ghi` : 'Agribank, MoMo', 'rgba(164,18,63,.2)'],
     ['theme', '🎨', 'Giao diện', (BACKGROUNDS[loadTheme().bg] || {}).name || '', 'rgba(216,74,166,.18)'],
     ['cats', '▦', 'Danh mục', `${S.cats.length} mục`, 'rgba(255,176,32,.16)'],
     ['backup', '⇪', 'Sao lưu', `${S.txs.length} khoản`, 'rgba(100,210,255,.16)'],
@@ -499,10 +504,11 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.6</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.7</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
+    tb: openNoticeSheet,
     rec: () => setTab('vi'),
     theme: () => openSheet({ title: 'Giao diện', left: 'Xong', body: '<div class="card" id="theme-card"></div>', onMount() { renderThemeCard(); }, onClose: render }),
     siri: () => openSheet({ title: 'Ghi bằng Siri', left: 'Xong',
@@ -1556,7 +1562,7 @@ function diffTx(w, diff, kind, otherId) {
   return { ...base, type: diff > 0 ? 'income' : 'expense', categoryId: kind, walletId: w.id };
 }
 
-function openReconcileSheet(w) {
+function openReconcileSheet(w, prefill = null) {
   const appBal = walletBalance(w);
   let real = null, kind = null, other = defaultOther(w), lastDiff = null;
   const result = () => {
@@ -1591,6 +1597,7 @@ function openReconcileSheet(w) {
       };
       api.draw = draw;
       input.addEventListener('input', () => { real = input.value.trim() ? get() : null; draw(); });
+      if (prefill != null) { input.value = Math.round(prefill).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.'); input.dispatchEvent(new Event('input')); }
       $('#rc-scan', el).onclick = () => {
         const f = $('#file-scan'); f.value = '';
         f.onchange = async () => {
@@ -1907,15 +1914,131 @@ function openPendingSheet() {
   });
 }
 
+// ---------- Tự ghi từ thông báo Agribank, MoMo (bản 2.7) ----------
+// Phím tắt "Khi nhận thông báo" gửi "TB Agribank: ..." hoặc "TB MoMo: ..." vào hộp thư GitHub như câu nói với Siri.
+const TB_NAME = { agribank: 'Agribank', momo: 'MoMo' };
+const NEAR_MIN = 20;
+function tbWallet(app) { return wallet(app) ? app : matchWallet(app, S.wallets); }
+function tbLog(entry) { S.tbLog.unshift(entry); S.tbLog = S.tbLog.slice(0, 40); }
+/** Ghi một thông báo. Trả true khi có khoản mới hoặc gộp thành chuyển ví. */
+async function handleNotice(it, id) {
+  const p = parseBankNotice(it.text, { now: new Date(it.created) });
+  const base = { id, at: it.created, app: p.app, text: p.skip === 'otp' ? '' : p.body };
+  const name = TB_NAME[p.app];
+  if (!p.ok) {
+    tbLog({ ...base, kind: 'skip', msg: p.skip === 'otp' ? 'Thông báo mã OTP, app không giữ chữ' : p.skip === 'noamount' ? 'Không có số tiền, bỏ qua' : 'Có số tiền nhưng không rõ tiền vào hay ra, chưa ghi' });
+    return false;
+  }
+  const wid = tbWallet(p.app);
+  if (!wid) { tbLog({ ...base, kind: 'skip', msg: `Chưa có ví ${name} trong app` }); return false; }
+  const sign = p.dir === 'in' ? 1 : -1;
+  const T = p.date.getTime();
+  const near = (t) => Math.abs(Date.parse(t.date) - T) <= NEAR_MIN * 60000 || Math.abs((t.createdAt || 0) - it.created) <= NEAR_MIN * 60000;
+  // Đã ghi tay (hoặc nút Nạp Túi Thần Tài) đúng số tiền, đúng ví, gần giờ đó: không ghi lại
+  // Hai thông báo giống hệt nhau trong vài phút là iPhone chạy trùng; còn khoản ghi tay thì so trong 20 phút
+  const dup = S.txs.find((t) => effectOn(t, wid) === sign * p.amount && (t.source === 'tb' ? t.raw === p.body && Math.abs((t.createdAt || 0) - it.created) <= 3 * 60000 : near(t)));
+  if (dup) { tbLog({ ...base, kind: 'dup', msg: `Trùng với khoản đã có: ${dup.note || cat(dup.categoryId).name || 'chuyển ví'}`, txId: dup.id }); return false; }
+  const when = toLocalISO(p.date);
+  const ttt = p.ttt && p.app === 'momo' ? S.wallets.find((x) => x.rate && x.id !== wid) : null;
+  if (ttt) {
+    const t = { id, createdAt: it.created, type: 'transfer', amount: p.amount, walletId: sign < 0 ? wid : ttt.id, toWalletId: sign < 0 ? ttt.id : wid,
+      date: when, note: sign < 0 ? 'Nạp Túi Thần Tài' : 'Rút từ Túi Thần Tài', party: '', source: 'tb', raw: p.body };
+    await db.put('tx', t); S.txs.push(t); S._bal = null;
+    tbLog({ ...base, kind: 'ok', msg: `Ghi chuyển ví ${formatShort(p.amount)} ${sign < 0 ? 'MoMo → ' + ttt.name : ttt.name + ' → MoMo'}`, txId: id });
+    return true;
+  }
+  // Tiền ra ở ví này, tiền vào ở ví kia (vd Agribank → MoMo) cùng số tiền, gần giờ: gộp thành một lần chuyển ví
+  const mate = S.txs.find((t) => t.source === 'tb' && (t.type === 'income' || t.type === 'expense') && t.walletId !== wid && t.amount === p.amount && (t.type === 'income') === (sign < 0) && near(t));
+  if (mate) {
+    const from = sign < 0 ? wid : mate.walletId, to = sign < 0 ? mate.walletId : wid;
+    Object.assign(mate, { type: 'transfer', walletId: from, toWalletId: to, note: 'Chuyển ví (từ thông báo)' });
+    delete mate.categoryId;
+    await db.put('tx', mate); S._bal = null;
+    tbLog({ ...base, kind: 'ok', msg: `Gộp thành chuyển ví ${formatShort(p.amount)} ${wallet(from).name} → ${wallet(to).name}`, txId: mate.id });
+    const old = S.tbLog.find((x) => x.txId === mate.id && x.id !== id); if (old) old.msg = `Đã gộp với thông báo ${name} thành chuyển ví`;
+    checkNoticeBalance(p, wid, base);
+    return true;
+  }
+  const type = sign > 0 ? 'income' : 'expense';
+  const note = [p.party, p.content].filter(Boolean).join(' · ') || `${type === 'income' ? 'Tiền vào' : 'Tiền ra'} ${name}`;
+  const key = [p.party, p.content].filter(Boolean).join(' ');
+  const categoryId = (key && (matchRule(p.party, S.rules, type, S.cats) || matchRule(key, S.rules, type, S.cats) || guessCategory(key, type, { categories: S.cats, rules: S.rules }))) || (type === 'income' ? 'thu-khac' : 'khac');
+  const t = { id, createdAt: it.created, type, amount: p.amount, categoryId: cat(categoryId) ? categoryId : (type === 'income' ? 'thu-khac' : 'khac'), walletId: wid,
+    date: when, note, party: '', source: 'tb', raw: p.body };
+  await db.put('tx', t); S.txs.push(t); S._bal = null;
+  tbLog({ ...base, kind: 'ok', msg: `Ghi ${type === 'income' ? '+' : '−'}${formatShort(p.amount)} ${cat(t.categoryId).name} vào ${wallet(wid).name}`, txId: id });
+  checkNoticeBalance(p, wid, base);
+  return true;
+}
+/** Thông báo có số dư thì so với số app đang tính ở thời điểm đó. Lệch thì hiện ở Tổng quan để đối soát. */
+function checkNoticeBalance(p, wid, base) {
+  if (p.balance == null) return;
+  const w = wallet(wid);
+  const T = p.date.getTime();
+  const later = S.txs.reduce((s, t) => s + (Date.parse(t.date) > T ? effectOn(t, wid) : 0), 0);
+  const appBal = walletBalance(w) - later;
+  const e = S.tbLog[0];
+  if (e && e.id === base.id) { e.bal = p.balance; e.appBal = appBal; e.walletId = wid; e.balOff = appBal !== p.balance; }
+}
+function tbMismatch() {
+  const seen = new Set();
+  for (const e of S.tbLog) {
+    if (e.bal == null || seen.has(e.walletId)) continue;
+    seen.add(e.walletId);
+    if (e.balOff && !e.balDone && wallet(e.walletId)) return e;
+  }
+  return null;
+}
+function openNoticeSheet() {
+  const fmtT = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())} ${d.getDate()}/${d.getMonth() + 1}`; };
+  const row = (e) => `<div class="row tb-row"><div class="tx-ic ${e.kind === 'ok' ? 'tb-ok' : 'unknown'}">${e.kind === 'ok' ? '✓' : e.kind === 'dup' ? '=' : '·'}</div><div class="r-main">
+      <div class="r-title wrap">${esc(e.msg)}</div>
+      <div class="r-sub">${TB_NAME[e.app] || ''} · ${fmtT(e.at)}${e.bal != null ? ` · báo số dư ${formatVND(e.bal)}${e.balOff ? `, app tính ${formatVND(e.appBal)}` : ', khớp app'}` : ''}</div>
+      ${e.text ? `<div class="r-sub tb-raw">${esc(e.text)}</div>` : ''}</div></div>`;
+  const mask = (x) => String(x || '').replace(/\d{6,}/g, (m) => '•••' + m.slice(-3));
+  openSheet({
+    title: 'Ghi từ thông báo', left: 'Xong',
+    body: `<div class="card"><p class="note" style="padding-top:16px">Mỗi khi app <b>Agribank</b> hoặc <b>MoMo</b> báo tiền vào, tiền ra trên iPhone, Phím tắt gửi chữ của thông báo vào kho GitHub riêng của bạn (cùng kho với Ghi bằng Siri). Mở Chi Tiêu là khoản đó vào sổ. Cần iOS 27 trở lên.</p>
+        <p class="note">Agribank: phải bật thông báo biến động số dư trong app Agribank E-Mobile Banking (Agribank thu 8.800đ/tháng). MoMo: thông báo giao dịch có sẵn.</p></div>
+      <div class="section-h"><span>Bước 1: phím tắt Ghi TB</span></div>
+      <div class="card"><ol class="steps" style="padding-top:12px">
+        <li>Làm phím tắt <b>Ghi chi</b> trước (Tiện ích → Ghi bằng Siri) nếu chưa có.</li>
+        <li>Mở app <b>Phím tắt</b>, giữ ngón tay trên <b>Ghi chi</b>, chọn <b>Nhân bản</b>. Đổi tên bản mới thành <b>Ghi TB</b>.</li>
+        <li>Trong Ghi TB: xoá tác vụ <b>Đọc chính tả văn bản</b> và <b>Đọc văn bản</b>.</li>
+        <li>Ở tác vụ <b>Nhận nội dung của URL</b>, trường <b>title</b>: xoá biến cũ, chọn biến <b>Đầu vào phím tắt</b>.</li>
+      </ol></div>
+      <div class="section-h"><span>Bước 2: tự động hoá cho từng app</span></div>
+      <div class="card"><ol class="steps" style="padding-top:12px">
+        <li>Phím tắt → tab <b>Tự động hoá</b> → <b>+</b> → chọn <b>Thông báo</b> (Notification).</li>
+        <li>Chọn app <b>Agribank E-Mobile Banking</b>. Ô từ khoá để trống. Tắt <b>Xác nhận trước khi chạy</b>. Bấm Tiếp.</li>
+        <li>Chọn <b>Tự động hoá trống mới</b>. Thêm tác vụ <b>Văn bản</b>, gõ <b>TB Agribank:</b> rồi chèn biến <b>Đầu vào phím tắt</b> (chính là thông báo).</li>
+        <li>Thêm tác vụ <b>Chạy phím tắt</b>, chọn <b>Ghi TB</b>, đầu vào chọn biến <b>Văn bản</b>. Lưu.</li>
+        <li>Làm lại như vậy cho app <b>MoMo</b>, chỗ gõ đổi thành <b>TB MoMo:</b></li>
+      </ol>
+      <p class="note">Chuyển từ Agribank sang MoMo: hai thông báo cùng số tiền sẽ được gộp thành một lần chuyển ví. Đã ghi tay hoặc bấm Nạp Túi Thần Tài rồi thì thông báo trùng được bỏ qua. Thông báo quảng cáo không có số tiền thì bỏ qua. Thông báo mã OTP thì app không giữ chữ, nhưng chữ vẫn nằm trong kho GitHub riêng của bạn.</p>
+      <p class="note">iPhone có lúc bỏ sót thông báo khi nhiều cái đến cùng lúc. Thông báo nào có số dư thì app so số dư, lệch là báo ở Tổng quan để đối soát.</p></div>
+      <div class="section-h"><span>Thông báo nhận gần đây</span>${S.tbLog.length ? '<button class="link" id="tb-copy">Chép mẫu</button>' : ''}</div>
+      <div class="card">${S.tbLog.length ? S.tbLog.map(row).join('') : '<div class="empty">Chưa nhận thông báo nào.</div>'}</div>
+      ${S.tbLog.length ? '<p class="note" style="padding:8px 4px 0">Chép mẫu: chép chữ các thông báo (số tài khoản đã che) để gửi nhờ chỉnh cách đọc.</p>' : ''}`,
+    onMount(el) {
+      if ($('#tb-copy', el)) $('#tb-copy', el).onclick = async () => {
+        const txt = S.tbLog.filter((e) => e.text).slice(0, 12).map((e) => `[${TB_NAME[e.app]}] ${mask(e.text)}\n→ ${e.msg}`).join('\n\n');
+        try { await navigator.clipboard.writeText(txt); toast('Đã chép mẫu thông báo'); } catch (e) { toast('Không chép được'); }
+      };
+    },
+  });
+}
+
 async function pullInbox() {
   if (pulling || document.hidden) return;
   pulling = true;
   try {
-    let n = 0, pend = 0;
+    let n = 0, pend = 0, tbN = 0;
     const save = async (items) => {
       const done = [];
       for (const it of items) {
         const id = 'siri-' + it.id;
+        if (isNotice(it.text)) { if (!S.tbLog.some((x) => x.id === id) && !S.txs.some((t) => t.id === id)) { if (await handleNotice(it, id)) tbN++; } done.push(it.id); continue; }
         if (!S.txs.some((t) => t.id === id)) {
           const whenT = toLocalISO(new Date(it.created));
           const dv = parseDebt(it.text, S.debts, S.wallets, { lastWallet: S.lastWallet, now: whenT });
@@ -1962,8 +2085,15 @@ async function pullInbox() {
     const before = S.txs.length;
     try { await ghPull(save); } catch (e) { /* mất mạng hoặc mã hỏng thì lần sau kéo */ }
     try { await inboxPull(save); } catch (e) { /* như trên */ }
-    n = S.txs.length - before;
-    if (n || pend) { toast(n ? `Đã kéo về ${n} khoản từ Siri${pend ? `, ${pend} câu chưa có số tiền` : ''}` : `${pend} câu nói với Siri chưa có số tiền, xem ở Tổng quan`); render(); }
+    n = S.txs.length - before - tbN;
+    if (tbN) await setMeta('tbLog', S.tbLog);
+    if (n > 0 || pend || tbN) {
+      const parts = [];
+      if (tbN) parts.push(`${tbN} khoản từ thông báo ngân hàng`);
+      if (n > 0) parts.push(`${n} khoản từ Siri`);
+      toast(parts.length ? `Đã ghi ${parts.join(', ')}${pend ? `, ${pend} câu chưa có số tiền` : ''}` : `${pend} câu nói với Siri chưa có số tiền, xem ở Tổng quan`);
+      render();
+    }
   } catch (e) { /* bỏ qua */ }
   finally { pulling = false; }
 }

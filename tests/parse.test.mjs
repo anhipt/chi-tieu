@@ -4,7 +4,7 @@ import { toLunar } from '../js/lunar.js';
 import { matchRule } from '../js/parse.js';
 import { quickPicks, weekSummary, findDup } from '../js/smart.js';
 import { DEFAULT_CATEGORIES } from '../js/categories.js';
-import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances } from '../js/money.js';
+import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice } from '../js/money.js';
 
 let fail = 0, pass = 0;
 const eq = (name, got, want) => {
@@ -284,5 +284,17 @@ const RB = runningBalances([{ id: 'tm', opening: 0 }, { id: 'mm', opening: 1000 
   { id: 'd', type: 'expense', walletId: 'tm', amount: 9000, date: '2026-12-17T08:00' }]);
 eq('số dư trước/sau theo thời gian, khoản cũ ghi sau vẫn đúng chỗ', [RB.get('d'), RB.get('a'), RB.get('b')].map((r) => [r[0].before, r[0].after]), [[0, -9000], [-9000, 15000], [15000, 50000]]);
 eq('chuyển ví có số dư cả hai ví', RB.get('c').map((r) => [r.walletId, r.before, r.after]), [['mm', 1000, 500], ['tm', 50000, 50500]]);
+
+// Bản 2.7: thông báo Agribank, MoMo
+const BN = (t) => { const r = parseBankNotice(t, { now: '2026-12-19T10:00' }); return r && (r.ok ? [r.app, r.dir, r.amount, r.balance, r.content, r.party, !!r.ttt] : [r.app, r.skip]); };
+eq('TB Agribank dạng SMS', BN('TB Agribank: Agribank: 16/12/2026 14:25 Tai khoan 5300205123456: -500,000VND. SD: 1,234,567VND. ND: chuyen tien MOMO'), ['agribank', 'out', 500000, 1234567, 'chuyen tien MOMO', '', false]);
+eq('TB Agribank có dấu, Số dư, Nội dung', BN('TB Agribank: Biến động số dư TK 5300xxx456: +2.000.000 VND lúc 09:10 19/12/2026. Số dư: 3.250.000 VND. Nội dung: luong thang 12'), ['agribank', 'in', 2000000, 3250000, 'luong thang 12', '', false]);
+eq('TB MoMo nhận tiền', BN('TB MoMo: Bạn vừa nhận được 50.000đ từ NGUYEN VAN A. Lời nhắn: tra tien com'), ['momo', 'in', 50000, null, 'tra tien com', 'NGUYEN VAN A', false]);
+eq('TB MoMo thanh toán', BN('TB MoMo: Thanh toán thành công 35.000đ cho Highlands Coffee'), ['momo', 'out', 35000, null, '', 'Highlands Coffee', false]);
+eq('TB MoMo nạp vào ví', BN('TB MoMo: Nạp tiền thành công 500.000đ vào ví từ Agribank'), ['momo', 'in', 500000, null, '', 'Agribank', false]);
+eq('TB MoMo nạp Túi Thần Tài', BN('TB MoMo: Bạn đã nạp 200.000đ vào Túi Thần Tài'), ['momo', 'out', 200000, null, '', '', true]);
+eq('TB quảng cáo bỏ qua', BN('TB MoMo: Ưu đãi 50% hôm nay, mở MoMo ngay'), ['momo', 'noamount']);
+eq('TB OTP không giữ chữ', BN('TB Agribank: Ma OTP cua quy khach la 123456'), ['agribank', 'otp']);
+eq('câu Siri thường không phải thông báo', [isNotice('50k ăn trưa'), isNotice('tb momo: x')], [false, true]);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
