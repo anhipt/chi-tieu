@@ -58,10 +58,13 @@ const isFrom = (t, h) => /(^|\s)(tu|khoi|o)\s*(vi\s*)?$/.test(before(t, h));
  * "chuyển 2tr từ momo sang túi thần tài", "nạp 2 triệu vào túi thần tài", "rút 1tr từ túi thần tài".
  * Trả về { amount, from, to, date, note } hoặc null nếu không phải chuyển giữa các ví của mình.
  */
+// "nạp tiền điện thoại", "nạp thẻ", "nạp game"... là mua, không phải nạp tiền vào ví của mình
+const NAP_BUY = /^nap (tien )?(dien thoai|dt|the|card|game|data|3g|4g|5g|sim|cho)\b/;
 export function parseTransfer(text, wallets, { lastWallet, now } = {}) {
   const t = norm(text);
   const verb = (t.match(/^(chuyen tien|chuyen|nap tien|nap|rut tien|rut)\b/) || [])[1];
   if (!verb) return null;
+  if (verb.startsWith('nap') && NAP_BUY.test(t)) return null;
   const hits = findWallets(t, wallets);
   if (!hits.length) return null;
   let from = null, to = null;
@@ -72,7 +75,7 @@ export function parseTransfer(text, wallets, { lastWallet, now } = {}) {
     const h = hits[0];
     const saving = !!h.w.rate;
     if (verb.startsWith('rut') && (isFrom(t, h) || saving)) from = h.w;
-    else if (verb.startsWith('nap') && (isTo(t, h) || saving)) to = h.w;
+    else if (verb.startsWith('nap') && !isFrom(t, h) && (isTo(t, h) || saving)) to = h.w;
     else if (verb.startsWith('chuyen') && isTo(t, h) && (saving || !/\bcho\b/.test(t))) to = h.w;
     else return null;
     const pick = (not, prefer) => wallets.find((w) => w.id === prefer && w.id !== not.id)
@@ -351,4 +354,20 @@ export function parseBankNotice(text, { now } = {}) {
   const d = body.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/), tm = body.match(/(?:^|[^\d])(\d{1,2})[:h](\d{2})(?::\d{2})?(?!\d)/);
   const date = d ? new Date(+d[3], +d[2] - 1, +d[1], tm ? +tm[1] : 12, tm ? +tm[2] : 0) : (now ? new Date(now) : new Date());
   return { app, body, ok: true, dir, amount: amt.value, balance: bal ? bal.value : null, content: nd.trim().replace(/[.\s]+$/, ''), party: party.trim(), date, ttt };
+}
+
+// ---------- Ví nhắc trong câu chi, thu (bản 2.8) ----------
+/** "nạp tiền điện thoại 100k cho cháu từ túi thần tài" → ví Túi Thần Tài, câu còn lại bỏ "từ túi thần tài".
+ *  Chỉ nhận khi câu nhắc đúng một ví. Trả { walletId, text } hoặc null. */
+export function walletFromText(text, wallets) {
+  const t0 = String(text || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  const t = stripVN(t0);
+  if (t.length !== t0.length) return null;
+  const hits = findWallets(t, wallets);
+  if (hits.length !== 1) return null;
+  const h = hits[0];
+  const pre = t.slice(0, h.at).match(/(?:^|\s)((?:bang|qua|tu|trong|o)\s+(?:vi\s+)?|vi\s+)$/);
+  const start = pre ? h.at - pre[1].length : h.at;
+  const rest = (t0.slice(0, start) + ' ' + t0.slice(h.at + h.len)).replace(/\s+/g, ' ').trim();
+  return { walletId: h.w.id, text: rest };
 }

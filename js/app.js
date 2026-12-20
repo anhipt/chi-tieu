@@ -7,7 +7,7 @@ import { toLunar } from './lunar.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
 import { ghPull, ghStatus, ghConnect, ghDisconnect, ghConfig, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
-import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, effectOn } from './money.js';
+import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, effectOn, walletFromText } from './money.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -504,7 +504,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.7</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.8</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -634,7 +634,7 @@ function renderComposer() {
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); composerSave(); } };
   $$('#c-seg button').forEach((b) => (b.onclick = () => { c.type = b.dataset.type; c.typeManual = true; if (c.catManual && cat(c.catId)?.type !== c.type) { c.catId = null; c.catManual = false; } updateComposer(); }));
   $('#c-date').onclick = pickComposerDate;
-  $('#c-wallet').onclick = () => pickWallet(c.walletId, (id) => { c.walletId = id; updateComposer(); });
+  $('#c-wallet').onclick = () => { const cur = composerParsed().walletId || c.walletId; pickWallet(cur, (id) => { c.walletId = id; c.walletManual = true; updateComposer(); }); };
   $('#c-cat').onclick = () => pickCategory(c.type, c.catId, (id) => { c.catId = id; c.catManual = true; updateComposer(); });
   $('#c-save').onclick = composerSave;
   const micBtn = $('#c-mic');
@@ -651,9 +651,11 @@ function composerParsed() {
   if (sv) return { type: 'saving', amount: sv.amount, walletId: sv.walletId, goalId: sv.goalId, dir: sv.dir, categoryId: null, note: '', date: c.date || sv.date };
   const tr = c.typeManual ? null : parseTransfer(c.text, S.wallets, { lastWallet: S.lastWallet });
   if (tr) return { type: 'transfer', amount: tr.amount, walletId: tr.from, toWalletId: tr.to, categoryId: null, note: '', date: c.date || tr.date };
-  const p = parseQuick(c.text, { categories: S.cats, rules: S.rules }) || { amount: 0, type: 'expense', categoryId: null, note: '', date: toLocalISO(new Date()) };
+  const wt = c.walletManual ? null : walletFromText(c.text, S.wallets);
+  const p = parseQuick(wt ? wt.text : c.text, { categories: S.cats, rules: S.rules }) || { amount: 0, type: 'expense', categoryId: null, note: '', date: toLocalISO(new Date()) };
   return {
     ...p,
+    walletId: wt ? wt.walletId : c.walletId,
     type: c.typeManual ? c.type : p.type,
     categoryId: c.catManual ? c.catId : (p.categoryId && cat(p.categoryId)?.type === (c.typeManual ? c.type : p.type) ? p.categoryId : null),
     date: c.date || p.date,
@@ -668,13 +670,14 @@ function updateComposer() {
   const amt = $('#c-amt');
   amt.textContent = !p.amount ? '0đ' : isMove(p) ? formatVND(p.amount) : formatVND(p.type === 'income' ? p.amount : -p.amount, true);
   amt.className = `c-amount num ${p.amount ? 'has ' + p.type : ''}`;
+  { const n = amt.textContent.length; amt.style.fontSize = n <= 7 ? '' : n <= 9 ? '23px' : n <= 11 ? '20px' : '17px'; }
   $$('#c-seg button').forEach((b) => b.classList.toggle('on', b.dataset.type === c.type) || b.classList.toggle(b.dataset.type, b.dataset.type === c.type));
   $$('#c-seg button').forEach((b) => { b.classList.toggle('expense', b.dataset.type === 'expense' && c.type === 'expense'); b.classList.toggle('income', b.dataset.type === 'income' && c.type === 'income'); });
   const d = p.date.slice(0, 10);
   const today = dayKey(new Date()), yest = dayKey(new Date(Date.now() - 864e5));
   $('#c-date-l').textContent = '📅 ' + (d === today ? 'Hôm nay' : d === yest ? 'Hôm qua' : `${d.slice(8, 10)}/${d.slice(5, 7)}`);
   const isTr = isMove(p);
-  const w = wallet(isTr ? p.walletId : c.walletId) || S.wallets[0];
+  const w = wallet(p.walletId || c.walletId) || S.wallets[0];
   $('#c-wallet-l').textContent = `${w.icon} ${w.name}`;
   const ct = cat(p.categoryId), tw = isTr && wallet(p.toWalletId);
   const gl = p.type === 'saving' && goal(p.goalId);
@@ -710,12 +713,12 @@ async function composerSave() {
     render(); return;
   }
   const t = await saveTx({
-    type: p.type, amount: p.amount, categoryId: p.categoryId, walletId: c.walletId,
+    type: p.type, amount: p.amount, categoryId: p.categoryId, walletId: p.walletId || c.walletId,
     date: p.date, note: p.note, party: '', source: c.voice ? 'voice' : 'manual',
   });
   if (c.catManual && p.note) await learnRule(t);
-  S.lastWallet = c.walletId; setMeta('lastWallet', c.walletId);
-  Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, date: null, voice: false, type: 'expense', open: false });
+  if (c.walletManual || p.walletId === c.walletId) { S.lastWallet = c.walletId; setMeta('lastWallet', c.walletId); }
+  Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, walletManual: false, date: null, voice: false, type: 'expense', open: false });
   const ct = cat(t.categoryId);
   toast(`Đã ghi ${formatVND(signed(t), true)}${budgetNote(t) || (ct ? ' · ' + ct.name : '')}`);
   render();
@@ -1343,8 +1346,12 @@ function openDebtSheet(d) {
     body: `${isNew ? `<div class="seg" style="display:flex;margin:0 auto 12px;width:max-content" id="d-seg"><button data-dir="owe">Mình nợ</button><button data-dir="lent">Người ta nợ mình</button></div>` : ''}
       <div class="card">
       <div class="field"><label id="d-name-l">${dir === 'owe' ? 'Nợ ai' : 'Ai nợ'}</label><input id="d-name" value="${esc(d ? d.name : '')}" placeholder="VD: Anh Tuấn, Thẻ tín dụng" autocomplete="off"></div>
-      <div class="field"><label>Còn nợ</label>${moneyInput('d-left', d ? leftOf(d) : '')}</div></div>
-      ${isNew ? '<p class="note" style="padding:12px 4px 0">Ghi số nợ hiện có, không trừ hay cộng ví nào. Sau đó trả nợ hay vay thêm thì mở lại khoản này, hoặc gõ "trả nợ anh Tuấn 500k từ momo".</p>' : `
+      <div class="field"><label id="d-left-l">${isNew ? 'Số tiền' : 'Còn nợ'}</label>${moneyInput('d-left', d ? leftOf(d) : '')}</div></div>
+      ${isNew ? `<div class="section-h"><span>Khoản này</span></div>
+      <div class="card" id="d-kind"><button class="row" data-k="old"><div class="r-main"><div class="r-title">Nợ có từ trước</div><div class="r-sub">Chỉ ghi số nợ, không trừ hay cộng ví nào</div></div><span class="pos" data-ck="old">✓</span></button>
+        <button class="row" data-k="new"><div class="r-main"><div class="r-title" id="d-new-t"></div><div class="r-sub" id="d-new-s"></div></div><span class="pos" data-ck="new">✓</span></button></div>
+      <div id="d-new-w" hidden><div class="section-h"><span id="d-w-l"></span></div><div class="card"><div class="wallet-pick" id="d-w">${S.wallets.map((w) => `<button data-w="${w.id}" class="${w.id === walletId ? 'on' : ''}">${w.icon} ${esc(w.name)}</button>`).join('')}</div></div></div>
+      <p class="note" style="padding:12px 4px 0">Sau đó trả nợ hay vay thêm thì mở lại khoản này, hoặc gõ "trả nợ anh Tuấn 500k từ momo".</p>` : `
       <div class="section-h"><span>${W().pay} hoặc ${W().add.toLowerCase()}</span></div>
       <div class="card"><div class="field"><label>Số tiền</label>${moneyInput('d-move', '')}</div></div>
       <div class="section-h"><span>Ví</span></div>
@@ -1356,8 +1363,19 @@ function openDebtSheet(d) {
     onMount(el, api) {
       api.left = bindMoney(el, 'd-left');
       if (isNew) {
-        const paint = () => { $$('#d-seg button', el).forEach((b) => { const on = b.dataset.dir === dir; b.classList.toggle('on', on); b.classList.toggle('expense', on && dir === 'owe'); b.classList.toggle('income', on && dir === 'lent'); }); $('#d-name-l', el).textContent = dir === 'owe' ? 'Nợ ai' : 'Ai nợ'; };
+        const paint = () => {
+          $$('#d-seg button', el).forEach((b) => { const on = b.dataset.dir === dir; b.classList.toggle('on', on); b.classList.toggle('expense', on && dir === 'owe'); b.classList.toggle('income', on && dir === 'lent'); });
+          $('#d-name-l', el).textContent = dir === 'owe' ? 'Nợ ai' : 'Ai nợ';
+          $('#d-new-t', el).textContent = dir === 'owe' ? 'Vừa vay, tiền vào ví' : 'Vừa cho vay, tiền ra từ ví';
+          $('#d-new-s', el).textContent = dir === 'owe' ? 'Cộng số tiền vào ví bạn chọn' : 'Trừ số tiền ở ví bạn chọn';
+          $('#d-w-l', el).textContent = dir === 'owe' ? 'Tiền vào ví' : 'Lấy tiền từ ví';
+          $$('[data-ck]', el).forEach((x) => (x.style.visibility = x.dataset.ck === api.kind ? 'visible' : 'hidden'));
+          $('#d-new-w', el).hidden = api.kind !== 'new';
+        };
+        api.kind = 'old'; api.walletId = walletId;
         $$('#d-seg button', el).forEach((b) => (b.onclick = () => { dir = b.dataset.dir; paint(); }));
+        $$('#d-kind [data-k]', el).forEach((b) => (b.onclick = () => { api.kind = b.dataset.k; paint(); }));
+        $$('#d-w [data-w]', el).forEach((b) => (b.onclick = () => { api.walletId = b.dataset.w; $$('#d-w button', el).forEach((x) => x.classList.toggle('on', x === b)); }));
         paint(); setTimeout(() => $('#d-name', el).focus(), 300);
         return;
       }
@@ -1382,11 +1400,17 @@ function openDebtSheet(d) {
       const left = Math.abs(api.left());
       if (isNew && !left) { toast('Nhập số còn nợ'); return; }
       const o = d ? { ...d } : { id: uid(), dir, createdAt: Date.now() };
+      const fresh = isNew && api.kind === 'new';
       const moves = d ? leftOf(d) - (d.base || 0) : 0;
-      o.name = name; o.base = left - moves;
+      o.name = name; o.base = fresh ? 0 : left - moves;
       const i = S.debts.findIndex((x) => x.id === o.id); if (i >= 0) S.debts[i] = o; else S.debts.push(o);
-      await saveDebts(); api.close(); render();
-      if (isNew) toast(`Đã ghi ${dir === 'owe' ? 'mình nợ' : 'nợ mình'} ${name} ${formatVND(left)}`);
+      await saveDebts();
+      if (fresh) {
+        await saveTx({ type: 'debt', amount: left, walletId: api.walletId, debtId: o.id, dir: 'add', flow: debtFlow(dir, 'add'), date: toLocalISO(new Date()), note: '', source: 'manual' });
+        S.lastWallet = api.walletId; setMeta('lastWallet', api.walletId);
+      }
+      api.close(); render();
+      if (isNew) toast(fresh ? `Đã ghi ${dir === 'owe' ? 'vay' : 'cho vay'} ${name} ${formatVND(left)}, ${dir === 'owe' ? 'cộng vào' : 'trừ'} ${wallet(api.walletId).name}` : `Đã ghi ${dir === 'owe' ? 'mình nợ' : 'nợ mình'} ${name} ${formatVND(left)}`);
     },
   });
 }
@@ -1890,7 +1914,6 @@ function openBudgetSheet(b) {
 }
 
 // ================= Hộp thư Siri =================
-const WALLET_WORDS = [['momo', /\bmomo\b/i], ['agribank', /\bagri(bank)?\b/i], ['tien-mat', /ti[eề]n m[aặ]t/i]];
 let pulling = false;
 const REMINDER_RE = /ghi chi tieu hom nay|nho ghi chi tieu|ghi so chi tieu/;
 function isReminderText(text) { return REMINDER_RE.test(stripVN(String(text || '')).toLowerCase().replace(/\s+/g, ' ')); }
@@ -2059,11 +2082,9 @@ async function pullInbox() {
               date: tr.date && tr.date.slice(0, 10) !== whenT.slice(0, 10) ? tr.date : whenT, note: '', party: '', source: it.source || 'siri', raw: it.text };
             await db.put('tx', t); S.txs.push(t); done.push(it.id); continue;
           }
-          let text = it.text;
-          let walletId = S.lastWallet;
-          for (const [w, re] of WALLET_WORDS) {
-            if (re.test(text) && wallet(w)) { walletId = w; text = text.replace(re, ' ').replace(/\s(bằng|qua|từ)\s*$/i, ' ').trim(); break; }
-          }
+          const wt = walletFromText(it.text, S.wallets);
+          const text = wt ? wt.text : it.text;
+          const walletId = wt ? wt.walletId : S.lastWallet;
           const when = toLocalISO(new Date(it.created));
           const p = parseQuick(text, { now: when, categories: S.cats, rules: S.rules }) || { amount: 0, type: 'expense', note: text, categoryId: null };
           if (!p.amount) {

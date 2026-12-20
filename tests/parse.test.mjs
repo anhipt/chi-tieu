@@ -4,7 +4,7 @@ import { toLunar } from '../js/lunar.js';
 import { matchRule } from '../js/parse.js';
 import { quickPicks, weekSummary, findDup } from '../js/smart.js';
 import { DEFAULT_CATEGORIES } from '../js/categories.js';
-import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice } from '../js/money.js';
+import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, walletFromText } from '../js/money.js';
 
 let fail = 0, pass = 0;
 const eq = (name, got, want) => {
@@ -296,5 +296,15 @@ eq('TB MoMo nạp Túi Thần Tài', BN('TB MoMo: Bạn đã nạp 200.000đ và
 eq('TB quảng cáo bỏ qua', BN('TB MoMo: Ưu đãi 50% hôm nay, mở MoMo ngay'), ['momo', 'noamount']);
 eq('TB OTP không giữ chữ', BN('TB Agribank: Ma OTP cua quy khach la 123456'), ['agribank', 'otp']);
 eq('câu Siri thường không phải thông báo', [isNotice('50k ăn trưa'), isNotice('tb momo: x')], [false, true]);
+
+// Bản 2.8: "nạp tiền điện thoại ... từ túi thần tài" là khoản chi từ Túi Thần Tài, không phải nạp vào Túi Thần Tài
+const W8 = [{ id: 'tien-mat', name: 'Tiền mặt' }, { id: 'agribank', name: 'Agribank' }, { id: 'momo', name: 'MoMo' }, { id: 'ttt', name: 'Túi Thần Tài', rate: 4.5 }];
+const S8 = 'nạp tiền điện thoại 100k cho thằng cháu từ túi thần tài';
+eq('nạp điện thoại không phải chuyển ví', parseTransfer(S8, W8, { lastWallet: 'momo' }), null);
+eq('nạp điện thoại lấy ví từ câu', walletFromText(S8, W8), { walletId: 'ttt', text: 'nạp tiền điện thoại 100k cho thằng cháu' });
+eq('nạp điện thoại là chi 100k hoá đơn', (({ amount, type, categoryId }) => ({ amount, type, categoryId }))(parseQuick(walletFromText(S8, W8).text, { now: NOW })), { amount: 100000, type: 'expense', categoryId: 'hoa-don' });
+eq('nạp vào túi thần tài vẫn là chuyển ví', parseTransfer('nạp 2tr vào túi thần tài', W8, { lastWallet: 'momo' }).to, 'ttt');
+eq('chi bằng momo', walletFromText('50k ăn trưa bằng momo', W8), { walletId: 'momo', text: '50k ăn trưa' });
+eq('câu không nhắc ví', walletFromText('cafe 30k', W8), null);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
