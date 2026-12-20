@@ -7,7 +7,7 @@ import { toLunar } from './lunar.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
 import { ghPull, ghStatus, ghConnect, ghDisconnect, ghConfig, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
-import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, effectOn, walletFromText } from './money.js';
+import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, effectOn, walletFromText, parseNewLoan } from './money.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -180,14 +180,15 @@ function txIcon(t) {
 }
 function debtTitle(t) {
   const d = debt(t.debtId), n = d ? d.name : 'khoản nợ đã xoá';
-  if (!d || d.dir === 'owe') return t.dir === 'pay' ? `Trả nợ ${n}` : `Vay thêm ${n}`;
-  return t.dir === 'pay' ? `${n} trả nợ` : `Cho ${n} vay thêm`;
+  const more = t.first ? '' : ' thêm';
+  if (!d || d.dir === 'owe') return t.dir === 'pay' ? `Trả nợ ${n}` : `Vay${more} ${n}`;
+  return t.dir === 'pay' ? `${n} trả nợ` : `Cho ${n} vay${more}`;
 }
 function txRow(t) {
   if (t.type === 'debt') {
     const w = wallet(t.walletId);
     const sub = [t.date.slice(11, 16), w ? (t.flow === 'in' ? 'vào ' : 'từ ') + w.name : ''].filter(Boolean).join(' · ');
-    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title">${esc(debtTitle(t))}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Nợ</span></div>${balLine(t)}</button>`;
+    return `<button class="tx" data-tx="${t.id}">${txIcon(t)}<div class="tx-main"><div class="tx-title${t.note ? ' w2' : ''}">${esc(debtTitle(t) + (t.note ? ' ' + t.note.charAt(0).toLowerCase() + t.note.slice(1) : ''))}</div><div class="tx-sub">${esc(sub)}</div></div><div class="tx-right"><div class="tx-amt num">${formatVND(t.amount)}</div><span class="tag">Nợ</span></div>${balLine(t)}</button>`;
   }
   if (t.type === 'saving') {
     const g = goal(t.goalId), w = wallet(t.walletId);
@@ -504,7 +505,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.8</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.9</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -647,6 +648,8 @@ function composerParsed() {
   const c = S.comp;
   const db0 = c.typeManual ? null : parseDebt(c.text, S.debts, S.wallets, { lastWallet: c.walletId });
   if (db0) return { type: 'debt', amount: db0.amount, walletId: db0.walletId, debtId: db0.debtId, dir: db0.dir, flow: db0.flow, categoryId: null, note: '', date: c.date || db0.date };
+  const nl = c.typeManual ? null : parseNewLoan(c.text, S.wallets, { lastWallet: c.walletId });
+  if (nl) return { type: 'debt', amount: nl.amount, walletId: c.walletManual ? c.walletId : nl.walletId, debtId: null, newDebt: { name: nl.name, dir: nl.dir }, dir: 'add', flow: debtFlow(nl.dir, 'add'), categoryId: null, note: nl.note, date: c.date || nl.date };
   const sv = c.typeManual ? null : parseSaving(c.text, S.goals, S.wallets, { lastWallet: c.walletId });
   if (sv) return { type: 'saving', amount: sv.amount, walletId: sv.walletId, goalId: sv.goalId, dir: sv.dir, categoryId: null, note: '', date: c.date || sv.date };
   const tr = c.typeManual ? null : parseTransfer(c.text, S.wallets, { lastWallet: S.lastWallet });
@@ -681,7 +684,7 @@ function updateComposer() {
   $('#c-wallet-l').textContent = `${w.icon} ${w.name}`;
   const ct = cat(p.categoryId), tw = isTr && wallet(p.toWalletId);
   const gl = p.type === 'saving' && goal(p.goalId);
-  const dl = p.type === 'debt' && debt(p.debtId);
+  const dl = p.type === 'debt' && (debt(p.debtId) || (p.newDebt && { name: p.newDebt.name + ' (mới)' }));
   $('#c-cat-l').textContent = dl ? `${p.flow === 'out' ? '→' : '←'} 🤝 ${dl.name}` : gl ? `${p.dir === 'out' ? '←' : '→'} 🐷 ${gl.name}` : isTr ? `→ ${tw.icon} ${tw.name}` : ct ? `${ct.icon} ${ct.name}` : '▦ Danh mục';
   $('#c-cat').disabled = isTr; $('#c-wallet').disabled = isTr;
   $('#c-save').classList.toggle('ready', !!p.amount);
@@ -693,6 +696,13 @@ async function composerSave() {
   const p = composerParsed();
   if (!p.amount) { toast('Chưa thấy số tiền. Gõ kiểu "50 ăn trưa"'); $('#c-text').focus(); return; }
   if (p.type === 'debt') {
+    if (p.newDebt) {
+      const nd = await newDebtFromLoan(p.newDebt);
+      const t = await saveTx({ type: 'debt', amount: p.amount, walletId: p.walletId, debtId: nd.id, dir: 'add', flow: p.flow, first: true, date: p.date, note: p.note || '', source: c.voice ? 'voice' : 'manual' });
+      S.lastWallet = p.walletId; setMeta('lastWallet', p.walletId);
+      Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, walletManual: false, date: null, voice: false, type: 'expense', open: false });
+      toast(debtToast(t)); render(); return;
+    }
     const d = debt(p.debtId);
     if (p.dir === 'pay' && p.amount > leftOf(d)) { toast(leftOf(d) > 0 ? `${d.name} chỉ còn nợ ${formatVND(leftOf(d))}` : `Khoản nợ ${d.name} đã trả xong`); return; }
     const t = await saveTx({ type: 'debt', amount: p.amount, walletId: p.walletId, debtId: p.debtId, dir: p.dir, flow: p.flow, date: p.date, note: '', source: c.voice ? 'voice' : 'manual' });
@@ -1311,6 +1321,11 @@ const DEBT_WORDS = {
   lent: { who: 'Nợ mình', pay: 'Thu nợ', add: 'Cho vay thêm', payNote: 'Thu nợ thì cộng vào ví đã chọn, cho vay thêm thì trừ ví đó.' },
 };
 async function saveDebts() { await setMeta('debts', S.debts); }
+async function newDebtFromLoan({ name, dir }) {
+  const o = { id: uid(), name, dir, base: 0, createdAt: Date.now() };
+  S.debts.push(o); await saveDebts();
+  return o;
+}
 function debtToast(t) {
   const d = debt(t.debtId), w = wallet(t.walletId), left = leftOf(d);
   const tail = left > 0 ? `Còn ${formatVND(left)}` : d.dir === 'owe' ? 'Đã trả xong' : 'Đã thu xong';
@@ -2068,6 +2083,13 @@ async function pullInbox() {
           if (dv && !(dv.dir === 'pay' && dv.amount > leftOf(debt(dv.debtId)))) {
             const t = { id, createdAt: it.created, type: 'debt', amount: dv.amount, walletId: dv.walletId, debtId: dv.debtId, dir: dv.dir, flow: dv.flow,
               date: dv.date && dv.date.slice(0, 10) !== whenT.slice(0, 10) ? dv.date : whenT, note: '', party: '', source: it.source || 'siri', raw: it.text };
+            await db.put('tx', t); S.txs.push(t); done.push(it.id); continue;
+          }
+          const nl = parseNewLoan(it.text, S.wallets, { lastWallet: S.lastWallet, now: whenT });
+          if (nl) {
+            const nd = await newDebtFromLoan(nl);
+            const t = { id, createdAt: it.created, type: 'debt', amount: nl.amount, walletId: nl.walletId, debtId: nd.id, dir: 'add', flow: debtFlow(nl.dir, 'add'), first: true,
+              date: nl.date && nl.date.slice(0, 10) !== whenT.slice(0, 10) ? nl.date : whenT, note: nl.note || '', party: '', source: it.source || 'siri', raw: it.text };
             await db.put('tx', t); S.txs.push(t); done.push(it.id); continue;
           }
           const sv = parseSaving(it.text, S.goals, S.wallets, { lastWallet: S.lastWallet, now: whenT });

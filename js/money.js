@@ -366,8 +366,41 @@ export function walletFromText(text, wallets) {
   const hits = findWallets(t, wallets);
   if (hits.length !== 1) return null;
   const h = hits[0];
-  const pre = t.slice(0, h.at).match(/(?:^|\s)((?:bang|qua|tu|trong|o)\s+(?:vi\s+)?|vi\s+)$/);
+  const pre = t.slice(0, h.at).match(/(?:^|\s)((?:bang|qua|tu|trong|o|vao|sang|ve)\s+(?:vi\s+)?|vi\s+)$/);
   const start = pre ? h.at - pre[1].length : h.at;
   const rest = (t0.slice(0, start) + ' ' + t0.slice(h.at + h.len)).replace(/\s+/g, ' ').trim();
   return { walletId: h.w.id, text: rest };
+}
+
+// ---------- Cho mượn, mượn mới bằng câu gõ (bản 2.9) ----------
+// "cho thằng boi mượn 100k tiền điện thoại từ túi thần tài", "Tuấn mượn 200k", "mượn anh Tuấn 500k vào momo".
+// Chỉ dùng khi chưa có khoản nợ trùng tên (khoản đã có thì parseDebt lo).
+function cleanName(s) {
+  const n = s.replace(/\s+/g, ' ').trim();
+  const parts = n.split(' ');
+  const lead = stripVN(parts[0]);
+  const rest = /^(thang|thg|con|be|nho|th)$/.test(lead) && parts.length > 1 ? parts.slice(1) : parts;
+  return rest.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+export function parseNewLoan(text, wallets, { lastWallet, now } = {}) {
+  const t0 = String(text || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  const t = stripVN(t0);
+  if (t.length !== t0.length) return null;
+  let dir = null, nS = -1, nE = -1, cutE = 0;
+  let m = /^cho\s+(.+?)\s+(muon|vay)(\s+them)?\b/.exec(t);
+  if (m) { dir = 'lent'; nS = 4; nE = 4 + m[1].length; cutE = m[0].length; }
+  if (!dir && (m = /^(muon|vay)\s+(?:tien\s+)?(?:cua\s+)?(.+?)\s+(?=\d)/.exec(t))) { dir = 'owe'; nS = m[0].length - m[2].length - 1; nE = nS + m[2].length; cutE = nE; }
+  if (!dir && (m = /^(.+?)\s+(muon|vay)\s+(?:(?:minh|tao|toi|em)\s+)?(?=\d)/.exec(t))) { dir = 'lent'; nS = 0; nE = m[1].length; cutE = m[0].length; }
+  if (!dir) return null;
+  const nameRaw = t0.slice(nS, nE);
+  const nameN = stripVN(nameRaw);
+  if (/\d/.test(nameN) || nameN.split(' ').length > 4 || nameN.length < 2) return null;
+  if (findWallets(nameN, wallets).length) return null;
+  const rest = t0.slice(cutE).trim();
+  const wt = walletFromText(rest, wallets);
+  const p = parseQuick(wt ? wt.text : rest, { now }) || {};
+  if (!p.amount) return null;
+  const w = wt ? wt.walletId : ((wallets.find((x) => x.id === lastWallet) || wallets[0] || {}).id);
+  if (!w) return null;
+  return { dir, name: cleanName(nameRaw), amount: p.amount, walletId: w, date: p.date, note: (p.note || '').trim() };
 }

@@ -4,7 +4,7 @@ import { toLunar } from '../js/lunar.js';
 import { matchRule } from '../js/parse.js';
 import { quickPicks, weekSummary, findDup } from '../js/smart.js';
 import { DEFAULT_CATEGORIES } from '../js/categories.js';
-import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, walletFromText } from '../js/money.js';
+import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, walletFromText, parseNewLoan } from '../js/money.js';
 
 let fail = 0, pass = 0;
 const eq = (name, got, want) => {
@@ -306,5 +306,13 @@ eq('nạp điện thoại là chi 100k hoá đơn', (({ amount, type, categoryId
 eq('nạp vào túi thần tài vẫn là chuyển ví', parseTransfer('nạp 2tr vào túi thần tài', W8, { lastWallet: 'momo' }).to, 'ttt');
 eq('chi bằng momo', walletFromText('50k ăn trưa bằng momo', W8), { walletId: 'momo', text: '50k ăn trưa' });
 eq('câu không nhắc ví', walletFromText('cafe 30k', W8), null);
+
+// Bản 2.9: cho mượn, mượn mới bằng câu gõ
+const NL = (x) => { const r = parseNewLoan(x, W8, { lastWallet: 'momo', now: NOW }); return r && [r.dir, r.name, r.amount, r.walletId, r.note]; };
+eq('cho thằng boi mượn từ túi thần tài', NL('cho thằng boi mượn 100k tiền điện thoại từ túi thần tài'), ['lent', 'Boi', 100000, 'ttt', 'Tiền điện thoại']);
+eq('Tuấn mượn tao bằng momo', NL('tuấn mượn tao 200k bằng momo'), ['lent', 'Tuấn', 200000, 'momo', '']);
+eq('mượn anh Tuấn vào momo', NL('mượn anh Tuấn 500k vào momo'), ['owe', 'Anh Tuấn', 500000, 'momo', '']);
+eq('vay của chị Lan', NL('vay của chị Lan 2tr'), ['owe', 'Chị Lan', 2000000, 'momo', '']);
+eq('câu chi thường không phải cho mượn', [NL('50k ăn trưa'), NL('cho mẹ 200k'), NL(S8)], [null, null, null]);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

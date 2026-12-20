@@ -433,3 +433,5 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .tb-raw { margin-top: 4px; white-space: normal; word-break: break-word; opacity: .75; font-size: 12px; line-height: 1.35; }
 .r-title.wrap { white-space: normal; }
 .tb-row .r-sub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
+/* 2.9 tên khoản nợ có ghi chú: cho xuống 2 dòng */
+.tx-title.w2 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
