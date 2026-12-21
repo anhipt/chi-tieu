@@ -4,6 +4,7 @@ import { parseQuick, parseReceipt, parseAgribankSms, formatVND, formatShort, toL
 import { quickPicks, weekSummary, findDup } from './smart.js';
 import { backupNow, autoBackup, peekRemote, restoreFrom } from './backup.js';
 import { toLunar } from './lunar.js';
+import { parseQuery, runQuery, isQuestion } from './query.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
 import { ghPull, ghStatus, ghConnect, ghDisconnect, ghConfig, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
@@ -367,10 +368,71 @@ function openNameSheet() {
 function renderSo(v) {
   v.innerHTML = `<div class="hdr"><div class="hello"><span>Sổ chi tiêu</span><b>${S.soView === 'lich' ? 'Lịch' : 'Báo cáo'}</b></div>
       ${S.soView === 'lich' ? '<button class="pill-btn" id="cal-today">Hôm nay</button>' : ''}</div>
+    <button class="ask-bar" id="ask-open">${SVG_SEARCH}<span>Hỏi sổ, vd: ăn uống tháng này</span></button>
     <div class="pills"><button data-so="lich" class="${S.soView === 'lich' ? 'on' : ''}">Lịch</button><button data-so="baocao" class="${S.soView === 'baocao' ? 'on' : ''}">Báo cáo</button></div>
     <div id="so-body"></div>`;
   $$('[data-so]', v).forEach((b) => (b.onclick = () => { S.soView = b.dataset.so; render(); }));
+  $('#ask-open', v).onclick = () => openAskSheet('');
   (S.soView === 'lich' ? renderLich : renderBaoCao)($('#so-body'));
+}
+
+// ---------- Hỏi sổ (bản 3.0) ----------
+const SVG_SEARCH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
+const ASK_EXAMPLES = ['Tháng này chi bao nhiêu', 'Ăn uống tuần này', 'Cà phê tháng này', 'Thu chi tháng trước', 'MoMo hôm qua', 'Trên 500k tháng này', '7 ngày qua', 'Lương năm nay'];
+function askResultHtml(text) {
+  const q = parseQuery(text, { cats: S.cats, wallets: S.wallets, debts: S.debts, now: new Date() });
+  const r = runQuery(S.txs, q, { cats: S.cats });
+  const bits = [q.period];
+  if (q.walletId && wallet(q.walletId)) bits.push(wallet(q.walletId).name);
+  if (q.catIds.length) bits.push(q.catIds.map((id) => cat(id)?.name).filter(Boolean).join(', '));
+  if (q.keyword) bits.push(`có chữ "${q.keywordText || q.keyword}"`);
+  if (q.min != null) bits.push('từ ' + formatShort(q.min));
+  if (q.max != null) bits.push('dưới ' + formatShort(q.max));
+  const list = r.list.slice(0, 60);
+  const more = r.count - list.length;
+  if (q.debtId) {
+    const d = debt(q.debtId);
+    const left = leftOf(d);
+    return `<div class="ask-sum"><div class="as-l">${esc(d.name)} · ${d.dir === 'owe' ? 'mình nợ' : 'nợ mình'}</div>
+      <div class="as-v num ${d.dir === 'owe' ? 'neg' : 'pos'}">${formatVND(left)}</div>
+      <div class="as-s">${left > 0 ? 'Còn nợ' : d.dir === 'owe' ? 'Đã trả xong' : 'Đã thu xong'} · ${r.count} lần vay, trả</div></div>
+      ${list.length ? `<div class="section-h"><span>Lịch sử</span></div><div class="card">${list.map(txRow).join('')}</div>` : ''}`;
+  }
+  const head = q.type === 'all'
+    ? `<div class="as-l">Thu và chi · ${esc(bits.join(' · '))}</div>
+       <div class="as-row"><div><span>Thu</span><b class="num pos">${formatVND(r.inc)}</b></div><div><span>Chi</span><b class="num neg">${formatVND(r.exp)}</b></div><div><span>Còn</span><b class="num ${r.inc - r.exp < 0 ? 'neg' : 'pos'}">${formatVND(r.inc - r.exp, true)}</b></div></div>`
+    : `<div class="as-l">${q.type === 'income' ? 'Đã thu' : 'Đã chi'} · ${esc(bits.join(' · '))}</div>
+       <div class="as-v num ${q.type === 'income' ? 'pos' : 'neg'}">${formatVND(r.total)}</div>
+       <div class="as-s">${r.count} khoản${r.count && r.days > 1 ? ` · trung bình ${formatShort(Math.round(r.total / r.days))}/ngày` : ''}</div>`;
+  const top = r.byCat.slice(0, 6), max = top[0] ? top[0].total : 1;
+  const cats = top.length > 1 ? `<div class="section-h"><span>Theo danh mục</span></div><div class="card ask-cats">${top.map((b) => { const c = cat(b.catId) || { name: 'Chưa phân loại', icon: '?', color: '#8e8e93' };
+      return `<button class="ac-row" data-acat="${esc(b.catId)}"><span class="ac-ic" style="background:${c.color}2e">${c.icon}</span><div class="ac-main"><div class="ac-top"><span>${esc(c.name)}</span><b class="num">${formatVND(b.total)}</b></div><div class="ac-bar"><i style="width:${Math.max(4, Math.round(b.total / max * 100))}%;background:${c.color}"></i></div></div></button>`; }).join('')}</div>` : '';
+  return `<div class="ask-sum">${head}</div>${cats}
+    ${list.length ? `<div class="section-h"><span>Các khoản</span>${more > 0 ? `<span class="muted">60 / ${r.count}</span>` : ''}</div><div class="card">${list.map(txRow).join('')}</div>` : '<div class="empty" style="padding:28px 8px">Không có khoản nào khớp.</div>'}`;
+}
+function openAskSheet(initial) {
+  openSheet({
+    title: 'Hỏi sổ', left: 'Xong',
+    body: `<div class="ask-in"><span class="ai-ic">${SVG_SEARCH}</span><input id="ask-q" placeholder="Ăn uống tháng này bao nhiêu" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(initial || '')}"><button id="ask-x" aria-label="Xoá">✕</button></div>
+      <div class="ask-ex" id="ask-ex">${ASK_EXAMPLES.map((x) => `<button data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div id="ask-res"></div>`,
+    onMount(el) {
+      const input = $('#ask-q', el);
+      const draw = () => {
+        const v = input.value.trim();
+        $('#ask-x', el).hidden = !v;
+        $('#ask-res', el).innerHTML = askResultHtml(v || 'tháng này');
+        bindTxRows($('#ask-res', el));
+        $$('[data-acat]', el).forEach((b) => (b.onclick = () => { const c = cat(b.dataset.acat); if (!c) return; const base = input.value.trim() || 'tháng này'; input.value = `${c.name} ${base.replace(new RegExp('^' + c.name + '\\s*', 'i'), '')}`.trim(); draw(); }));
+      };
+      input.addEventListener('input', draw);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+      $$('[data-ex]', el).forEach((b) => (b.onclick = () => { input.value = b.dataset.ex; draw(); }));
+      $('#ask-x', el).onclick = () => { input.value = ''; draw(); input.focus(); };
+      draw();
+      if (!initial) setTimeout(() => input.focus(), 300);
+    },
+  });
 }
 
 // ---------- Tài chính ----------
@@ -505,7 +567,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 2.9</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.0</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -671,6 +733,10 @@ function updateComposer() {
   const p = composerParsed();
   if (!c.typeManual) c.type = p.type;
   const amt = $('#c-amt');
+  const ask = !c.typeManual && isQuestion(c.text);
+  $('#composer').classList.toggle('asking', ask);
+  $('#c-save').textContent = ask ? 'Xem' : 'Ghi';
+  if (ask) { amt.textContent = 'Hỏi sổ'; amt.className = 'c-amount has ask'; amt.style.fontSize = ''; $('#c-save').classList.add('ready'); return; }
   amt.textContent = !p.amount ? '0đ' : isMove(p) ? formatVND(p.amount) : formatVND(p.type === 'income' ? p.amount : -p.amount, true);
   amt.className = `c-amount num ${p.amount ? 'has ' + p.type : ''}`;
   { const n = amt.textContent.length; amt.style.fontSize = n <= 7 ? '' : n <= 9 ? '23px' : n <= 11 ? '20px' : '17px'; }
@@ -693,8 +759,13 @@ function updateComposer() {
 async function composerSave() {
   const c = S.comp;
   stopDictate();
+  if (!c.typeManual && isQuestion(c.text)) {
+    const q = c.text;
+    Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, walletManual: false, date: null, voice: false, type: 'expense', open: false });
+    closeComposer(); openAskSheet(q); return;
+  }
   const p = composerParsed();
-  if (!p.amount) { toast('Chưa thấy số tiền. Gõ kiểu "50 ăn trưa"'); $('#c-text').focus(); return; }
+  if (!p.amount) { toast('Chưa thấy số tiền. Gõ kiểu "50 ăn trưa", hoặc hỏi "ăn uống tháng này bao nhiêu?"'); $('#c-text').focus(); return; }
   if (p.type === 'debt') {
     if (p.newDebt) {
       const nd = await newDebtFromLoan(p.newDebt);

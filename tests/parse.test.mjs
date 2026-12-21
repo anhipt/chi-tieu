@@ -1,6 +1,7 @@
 // Chạy: node tests/parse.test.mjs
 import { parseQuick, parseReceipt, parseAgribankSms, moneyFrom, formatShort } from '../js/parse.js';
 import { toLunar } from '../js/lunar.js';
+import { parseQuery, runQuery, isQuestion } from '../js/query.js';
 import { matchRule } from '../js/parse.js';
 import { quickPicks, weekSummary, findDup } from '../js/smart.js';
 import { DEFAULT_CATEGORIES } from '../js/categories.js';
@@ -314,5 +315,31 @@ eq('Tuấn mượn tao bằng momo', NL('tuấn mượn tao 200k bằng momo'), 
 eq('mượn anh Tuấn vào momo', NL('mượn anh Tuấn 500k vào momo'), ['owe', 'Anh Tuấn', 500000, 'momo', '']);
 eq('vay của chị Lan', NL('vay của chị Lan 2tr'), ['owe', 'Chị Lan', 2000000, 'momo', '']);
 eq('câu chi thường không phải cho mượn', [NL('50k ăn trưa'), NL('cho mẹ 200k'), NL(S8)], [null, null, null]);
+
+// Bản 3.0: hỏi sổ
+const QN = new Date('2026-12-21T21:00:00');
+const QW = W8, QD = [{ id: 'd1', name: 'Boi', dir: 'lent', base: 0 }];
+const PQ = (x) => { const q = parseQuery(x, { cats: DEFAULT_CATEGORIES, wallets: QW, debts: QD, now: QN }); return [q.from, q.to, q.type, q.walletId, q.catIds.join(','), q.keyword, q.min, q.debtId]; };
+eq('hỏi ăn uống tháng này', PQ('ăn uống tháng này bao nhiêu'), ['2026-12-01', '2026-12-31', 'expense', null, 'an-uong', '', null, null]);
+eq('hỏi cà phê tuần trước', PQ('cà phê tuần trước'), ['2026-12-14', '2026-12-20', 'expense', null, '', 'ca phe', null, null]);
+eq('hỏi thu tháng 11', PQ('thu tháng 11'), ['2026-11-01', '2026-11-30', 'income', null, '', '', null, null]);
+eq('hỏi momo hôm qua', PQ('momo hôm qua chi bao nhiêu'), ['2026-12-20', '2026-12-20', 'expense', 'momo', '', '', null, null]);
+eq('hỏi trên 500k', PQ('trên 500k tháng này'), ['2026-12-01', '2026-12-31', 'expense', null, '', '', 500000, null]);
+eq('hỏi nợ boi', PQ('boi nợ bao nhiêu')[7], 'd1');
+eq('hỏi lương năm nay', PQ('lương năm nay').slice(0, 5), ['2026-01-01', '2026-12-31', 'income', null, 'luong']);
+eq('hỏi đi chợ khoảng ngày', PQ('từ 1/12 đến 15/12 đi chợ').slice(0, 5), ['2026-12-01', '2026-12-15', 'expense', null, 'di-cho']);
+eq('câu hỏi hay câu ghi', [isQuestion('ăn uống tháng này bao nhiêu'), isQuestion('tháng này chi?'), isQuestion('50k ăn trưa'), isQuestion('cho boi mượn 100k')], [true, true, false, false]);
+const QX = [
+  { id: 'a', type: 'expense', amount: 35000, categoryId: 'an-uong', walletId: 'momo', note: 'Highlands Coffee', date: '2026-12-15T08:00' },
+  { id: 'b', type: 'expense', amount: 600000, categoryId: 'mua-sam', walletId: 'agribank', note: 'Giày', date: '2026-12-16T10:00' },
+  { id: 'c', type: 'income', amount: 2000000, categoryId: 'luong', walletId: 'agribank', note: 'Lương', date: '2026-12-10T09:00' },
+  { id: 'd', type: 'transfer', amount: 500000, walletId: 'agribank', toWalletId: 'momo', date: '2026-12-16T11:00' },
+  { id: 'e', type: 'expense', amount: 40000, categoryId: 'an-uong', walletId: 'tien-mat', note: 'cafe sáng', date: '2026-11-30T07:00' }];
+const RQ = (x) => { const q = parseQuery(x, { cats: DEFAULT_CATEGORIES, wallets: QW, debts: QD, now: QN }); const r = runQuery(QX, q, { cats: DEFAULT_CATEGORIES }); return [r.count, r.total]; };
+eq('chạy: cà phê tuần trước (Highlands là cà phê)', RQ('cà phê tuần trước'), [1, 35000]);
+eq('chạy: tháng này chi, bỏ chuyển ví', RQ('tháng này chi bao nhiêu'), [2, 635000]);
+eq('chạy: trên 500k', RQ('trên 500k tháng này'), [1, 600000]);
+eq('chạy: thu chi tháng này còn', RQ('thu chi tháng này'), [3, 1365000]);
+eq('chạy: cafe tháng trước', RQ('cà phê tháng trước'), [1, 40000]);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
