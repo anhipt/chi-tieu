@@ -652,7 +652,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.3</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.3.1</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -2326,23 +2326,20 @@ function openNoticeSheet() {
     title: 'Ghi từ thông báo', left: 'Xong',
     body: `<div class="card"><p class="note" style="padding-top:16px">Mỗi khi app ngân hàng hoặc ví điện tử báo tiền vào, tiền ra trên iPhone, Phím tắt gửi chữ của thông báo vào kho GitHub riêng của bạn (cùng kho với Ghi bằng Siri). Mở Chi Tiêu là khoản đó vào sổ. Cần iOS 27 trở lên.</p>
         <p class="note">App ngân hàng phải bật thông báo biến động số dư. Một số ngân hàng thu phí cho dịch vụ này.</p></div>
-      <div class="section-h"><span>Bước 1: phím tắt Ghi TB</span></div>
-      <div class="card"><ol class="steps" style="padding-top:12px">
-        <li>Làm phím tắt <b>Ghi chi</b> trước (Tiện ích → Ghi bằng Siri) nếu chưa có.</li>
-        <li>Mở app <b>Phím tắt</b>, giữ ngón tay trên <b>Ghi chi</b>, chọn <b>Nhân bản</b>. Đổi tên bản mới thành <b>Ghi TB</b>.</li>
-        <li>Trong Ghi TB: xoá tác vụ <b>Đọc chính tả văn bản</b> và <b>Đọc văn bản</b>.</li>
-        <li>Ở tác vụ <b>Nhận nội dung của URL</b>, trường <b>title</b>: xoá biến cũ, chọn biến <b>Đầu vào phím tắt</b>.</li>
-      </ol></div>
-      <div class="section-h"><span>Bước 2: tự động hoá cho từng app</span></div>
-      <div class="card"><ol class="steps" style="padding-top:12px">
-        <li>Phím tắt → tab <b>Tự động hoá</b> → <b>+</b> → chọn <b>Thông báo</b> (Notification).</li>
-        <li>Chọn app ngân hàng hoặc ví của bạn. Ô từ khoá để trống. Tắt <b>Xác nhận trước khi chạy</b>. Bấm Tiếp.</li>
-        <li>Chọn <b>Tự động hoá trống mới</b>. Thêm tác vụ <b>Văn bản</b>, gõ <b>TB</b>, tên ví y như trong Chi Tiêu, dấu hai chấm, rồi chèn biến <b>Đầu vào phím tắt</b> (chính là thông báo).</li>
-        <li>Thêm tác vụ <b>Chạy phím tắt</b>, chọn <b>Ghi TB</b>, đầu vào chọn biến <b>Văn bản</b>. Lưu.</li>
-        <li>Làm lại cho từng app khác bạn dùng.</li>
-      </ol>
-      <p class="note">Chữ cần gõ ở bước 3 cho các ví của bạn:</p>
+      <div class="section-h"><span>Cài cho từng app</span></div>
+      <div class="card"><p class="note" style="padding-top:16px">Mỗi app ngân hàng hoặc ví là một phím tắt riêng. Chữ TB cho từng ví của bạn, bấm để chép:</p>
       <div class="tb-tags">${S.wallets.filter((w) => w.id !== 'tien-mat' && !w.rate).map((w) => `<button data-copy="TB ${esc(w.name)}:">TB ${esc(w.name)}:</button>`).join('') || '<span class="muted">Thêm ví ngân hàng hoặc ví điện tử ở Tài chính trước.</span>'}</div>
+      <ol class="steps">
+        <li>Làm phím tắt <b>Ghi chi</b> trước (Tiện ích → Ghi bằng Siri) nếu chưa có.</li>
+        <li>Mở app <b>Phím tắt</b>, giữ ngón tay trên <b>Ghi chi</b>, chọn <b>Nhân bản</b>. Đổi tên bản mới thành <b>TB</b> và tên ví, vd <b>TB MoMo</b>.</li>
+        <li>Xoá tác vụ <b>Đọc chính tả văn bản</b> và <b>Đọc văn bản</b>.</li>
+        <li>Thêm khối <b>Khi tôi nhận được thông báo từ</b>, chọn app của ví đó, kéo khối lên trên cùng. Tắt <b>Xác nhận trước khi chạy</b>.</li>
+        <li>Ngay dưới khối đó, thêm tác vụ <b>Văn bản</b>: dán chữ <b>TB tên ví:</b> đã chép ở trên, cách một khoảng, rồi chèn biến <b>Đầu vào phím tắt</b>.</li>
+        <li>Ở tác vụ <b>Lấy nội dung của URL</b>, trường <b>title</b>: xoá biến cũ, chọn biến <b>Văn bản</b>.</li>
+        <li>Làm lại từ bước 2 cho từng app khác bạn dùng.</li>
+      </ol>
+      <p class="note">Tên ví sau chữ TB phải giống tên ví trong Chi Tiêu, app mới biết tiền vào ví nào.</p>
+      <p class="note">iOS cũ không có khối thông báo trong phím tắt: vào tab <b>Tự động hoá</b> → <b>+</b> → <b>Thông báo</b>, chọn app, tắt Xác nhận trước khi chạy. Thêm tác vụ <b>Văn bản</b> như bước 5, rồi <b>Chạy phím tắt</b> chọn bản nhân bản Ghi chi (đã xoá hai tác vụ đọc, trường title chọn biến <b>Đầu vào phím tắt</b>), đầu vào là biến Văn bản.</p>
       <p class="note">Chuyển giữa hai ví của bạn (vd ngân hàng sang ví điện tử): hai thông báo cùng số tiền được gộp thành một lần chuyển ví. Đã ghi tay rồi thì thông báo trùng được bỏ qua. Thông báo quảng cáo không có số tiền thì bỏ qua. Thông báo mã OTP thì app không giữ chữ, nhưng chữ vẫn nằm trong kho GitHub riêng của bạn.</p>
       <p class="note">iPhone có lúc bỏ sót thông báo khi nhiều cái đến cùng lúc. Thông báo nào có số dư thì app so số dư, lệch là báo ở Tổng quan để đối soát.</p></div>
       <div class="section-h"><span>Thông báo nhận gần đây</span>${S.tbLog.length ? '<button class="link" id="tb-copy">Chép mẫu</button>' : ''}</div>
