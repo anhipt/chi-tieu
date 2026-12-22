@@ -652,7 +652,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.2</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.2.1</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -728,9 +728,17 @@ function renderThem(v) {
           f.click();
         };
       } }),
-    install: () => openSheet({ title: 'Cài lên màn hình chính', left: 'Xong',
+    install: () => openSheet({ title: 'Cài và mời bạn', left: 'Xong',
       body: `<div class="card"><ol class="steps" style="padding-top:16px"><li>Mở link app bằng <b>Safari</b>.</li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).</li><li>Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.</li></ol><p class="note">Link app: <code class="inline">${esc(url)}</code></p>
-        <p class="note">Luôn mở app bằng biểu tượng trên màn hình chính. Mở bằng Safari là một bộ dữ liệu khác.</p></div>` }),
+        <p class="note">Luôn mở app bằng biểu tượng trên màn hình chính. Mở bằng Safari là một bộ dữ liệu khác.</p></div>
+        <div class="card" style="margin-top:12px"><button class="row" id="inv-share"><div class="r-main"><div class="r-title">Mời người khác dùng</div><div class="r-sub">Gửi trang cài đặt có mã QR và hướng dẫn</div></div><span class="chev">›</span></button></div>`,
+      onMount: () => {
+        const link = new URL('cai-dat/', location.href).href;
+        $('#inv-share').onclick = async () => {
+          if (navigator.share) { try { await navigator.share({ title: 'Chi Tiêu', text: 'App ghi thu chi bằng một câu. Cài theo hướng dẫn ở link này:', url: link }); } catch (e) {} return; }
+          try { await navigator.clipboard.writeText(link); toast('Đã chép link cài đặt'); } catch (e) { window.prompt('Chép link này:', link); }
+        };
+      } }),
   };
   $$('[data-tool]', v).forEach((b) => (b.onclick = () => tools[b.dataset.tool]()));
   $('#wipe').onclick = async () => {

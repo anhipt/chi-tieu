@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f1a">
+<title>Cài Chi Tiêu lên điện thoại</title>
+<meta name="description" content="Ghi thu chi nhanh bằng một câu. Miễn phí, không cần tài khoản, dữ liệu lưu trên máy bạn.">
+<meta property="og:title" content="Chi Tiêu – app ghi thu chi cho người lười">
+<meta property="og:description" content="Ghi thu chi nhanh bằng một câu. Miễn phí, không cần tài khoản, dữ liệu lưu trên máy bạn.">
+<meta property="og:image" content="https://anhipt.github.io/chi-tieu/icons/icon-512.png">
+<meta property="og:url" content="https://anhipt.github.io/chi-tieu/cai-dat/">
+<link rel="icon" type="image/png" href="../icons/icon-192.png">
+<link rel="apple-touch-icon" href="../icons/icon-180.png">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0b0f1a;--surface:#151b2b;--surface-2:#1f2740;--line:#26304a;--text:#f4f6fb;--text-2:#8a93ab;--text-3:#5d6782;--accent:#7c6cff;--accent-2:#6aa8ff;--warn:#ff9f1a}
+html{-webkit-text-size-adjust:100%}
+body{min-height:100vh;min-height:100dvh;background:radial-gradient(120% 60% at 50% -10%,rgba(124,108,255,.22),transparent 60%),var(--bg);color:var(--text);
+  font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  display:flex;align-items:center;justify-content:center;padding:calc(28px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom))}
+main{width:100%;max-width:400px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.logo{width:76px;height:76px;border-radius:18px;box-shadow:0 10px 30px rgba(124,108,255,.35)}
+h1{font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.02em;margin-top:18px}
+.lead{color:var(--text-2);margin-top:8px;font-size:16px;max-width:320px}
+.tags{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:16px}
+.tag{font-size:13px;color:var(--text-2);background:var(--surface);border:1px solid var(--line);padding:5px 10px;border-radius:999px}
+.card{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:22px 20px;margin-top:26px}
+.qr{width:216px;height:216px;margin:0 auto;background:#fff;border-radius:16px;padding:14px}
+.qr svg{display:block;width:100%;height:100%}
+.qr-cap{color:var(--text-2);font-size:14px;margin-top:12px}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:52px;border:0;border-radius:14px;font:600 17px/1 inherit;font-family:inherit;color:#fff;text-decoration:none;cursor:pointer;
+  background:linear-gradient(135deg,var(--accent),var(--accent-2))}
+.btn.ghost{background:var(--surface-2);color:var(--text);font-size:15px;height:44px;margin-top:10px}
+.steps{list-style:none;text-align:left;margin-top:20px;display:flex;flex-direction:column;gap:14px}
+.steps li{display:flex;align-items:flex-start;gap:12px;font-size:15px;line-height:1.45}
+.num{flex:0 0 26px;height:26px;border-radius:50%;background:rgba(124,108,255,.18);color:#b3a9ff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;margin-top:-1px}
+.steps b{font-weight:600}
+.ico{width:18px;height:18px;vertical-align:-3px;color:var(--accent-2);display:inline-block}
+.warn{width:100%;margin-top:26px;text-align:left;background:rgba(255,159,26,.1);border:1px solid rgba(255,159,26,.35);color:#ffd08a;border-radius:16px;padding:14px 16px;font-size:14px;line-height:1.45}
+.warn+.card{margin-top:12px}
+.foot{color:var(--text-3);font-size:13px;margin-top:18px;max-width:340px}
+[hidden]{display:none!important}
+@media (min-width:720px){
+  main{max-width:720px}
+  .card.pair{display:grid;grid-template-columns:auto 1fr;gap:32px;align-items:center;padding:30px 34px;text-align:left}
+  .card.pair .steps{margin-top:0}
+  .card.pair .qr-cap{text-align:center}
+}
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="../icons/icon-180.png" alt="" width="76" height="76">
+  <h1>Chi Tiêu</h1>
+  <p class="lead">Ghi thu chi bằng một câu, như nhắn tin cho chính mình.</p>
+  <div class="tags"><span class="tag">Miễn phí</span><span class="tag">Không cần tài khoản</span><span class="tag">Dữ liệu lưu trên máy bạn</span></div>
+
+  <div class="warn" id="not-safari" hidden><b>Hãy mở trang này bằng Safari.</b> Trình duyệt bạn đang dùng không cài được app lên màn hình chính. Chép link rồi dán vào Safari.</div>
+
+  <!-- Máy tính: quét mã bằng iPhone -->
+  <section class="card pair" id="v-desktop">
+    <div>
+      <div class="qr"><svg role="img" aria-label="Mã QR mở app Chi Tiêu" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges"><path fill="#ffffff" d="M0 0h29v29H0z"/><path stroke="#0b0f1a" d="M0 0.5h7m2 0h2m2 0h1m2 0h4m2 0h7M0 1.5h1m5 0h1m1 0h2m4 0h4m1 0h1m2 0h1m5 0h1M0 2.5h1m1 0h3m1 0h1m2 0h2m2 0h2m1 0h1m2 0h1m2 0h1m1 0h3m1 0h1M0 3.5h1m1 0h3m1 0h1m2 0h3m1 0h3m2 0h1m3 0h1m1 0h3m1 0h1M0 4.5h1m1 0h3m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m2 0h4m1 0h1m1 0h3m1 0h1M0 5.5h1m5 0h1m2 0h1m2 0h2m4 0h2m2 0h1m5 0h1M0 6.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M13 7.5h2m1 0h3M0 8.5h1m1 0h1m1 0h1m1 0h1m2 0h1m1 0h1m2 0h5m1 0h1m3 0h1m2 0h1M0 9.5h1m2 0h1m4 0h2m1 0h1m2 0h2m4 0h1m1 0h1m2 0h1m2 0h1M3 10.5h2m1 0h2m1 0h1m2 0h2m3 0h1m4 0h3m1 0h3M1 11.5h3m1 0h1m1 0h3m6 0h6m1 0h2m2 0h1M1 12.5h1m2 0h1m1 0h2m4 0h1m2 0h3m3 0h2m2 0h1m1 0h2M2 13.5h1m1 0h2m1 0h1m2 0h1m1 0h2m3 0h1m2 0h1m1 0h1m2 0h1m2 0h1M0 14.5h2m2 0h1m1 0h2m2 0h1m1 0h1m1 0h1m2 0h2m1 0h3m1 0h2m1 0h2M1 15.5h2m1 0h2m2 0h2m2 0h8m1 0h1m1 0h3m1 0h1M1 16.5h3m1 0h2m1 0h3m1 0h1m1 0h1m2 0h1m1 0h2m1 0h1m2 0h1m1 0h2M2 17.5h1m1 0h1m4 0h1m1 0h1m2 0h1m1 0h1m3 0h3m2 0h2m1 0h1M0 18.5h1m3 0h3m1 0h1m1 0h1m2 0h1m4 0h1m1 0h2m5 0h2M1 19.5h3m4 0h1m1 0h1m4 0h3m1 0h4m1 0h2m1 0h1M0 20.5h1m2 0h1m2 0h1m1 0h1m1 0h3m3 0h2m2 0h5M8 21.5h1m1 0h2m1 0h1m2 0h1m3 0h1m3 0h1m1 0h3M0 22.5h7m2 0h1m4 0h1m3 0h3m1 0h1m1 0h2m1 0h2M0 23.5h1m5 0h1m2 0h2m2 0h3m1 0h2m1 0h1m3 0h2m1 0h2M0 24.5h1m1 0h3m1 0h1m1 0h2m1 0h1m2 0h5m1 0h5m3 0h1M0 25.5h1m1 0h3m1 0h1m4 0h2m1 0h1m1 0h1m6 0h2m1 0h3M0 26.5h1m1 0h3m1 0h1m1 0h2m6 0h1m6 0h3m2 0h1M0 27.5h1m5 0h1m2 0h4m1 0h7m6 0h1M0 28.5h7m1 0h1m1 0h2m1 0h1m3 0h1m1 0h3m2 0h1m2 0h2"/></svg></div>
+      <p class="qr-cap">Quét bằng Camera iPhone</p>
+    </div>
+    <ol class="steps">
+      <li><span class="num">1</span><span>Mở <b>Camera</b> trên iPhone, quét mã và mở link bằng <b>Safari</b>.</span></li>
+      <li><span class="num">2</span><span>Bấm nút <b>Chia sẻ</b> <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 10H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg> ở thanh dưới của Safari.</span></li>
+      <li><span class="num">3</span><span>Chọn <b>Thêm vào MH chính</b> <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 8.5v7M8.5 12h7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>, rồi bấm <b>Thêm</b>.</span></li>
+    </ol>
+  </section>
+
+  <!-- iPhone / iPad -->
+  <section class="card" id="v-ios" hidden>
+    <a class="btn" href="https://anhipt.github.io/chi-tieu/">Mở Chi Tiêu</a>
+    <button class="btn ghost" type="button" data-copy>Chép link</button>
+    <ol class="steps">
+      <li><span class="num">1</span><span>Bấm <b>Mở Chi Tiêu</b> ở trên. Trang app mở trong Safari.</span></li>
+      <li><span class="num">2</span><span>Bấm nút <b>Chia sẻ</b> <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 10H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg> ở thanh dưới của Safari.</span></li>
+      <li><span class="num">3</span><span>Chọn <b>Thêm vào MH chính</b> <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 8.5v7M8.5 12h7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>, rồi bấm <b>Thêm</b>.</span></li>
+    </ol>
+  </section>
+
+  <!-- Android -->
+  <section class="card" id="v-android" hidden>
+    <a class="btn" href="https://anhipt.github.io/chi-tieu/">Mở Chi Tiêu</a>
+    <button class="btn ghost" type="button" data-copy>Chép link</button>
+    <ol class="steps">
+      <li><span class="num">1</span><span>Bấm <b>Mở Chi Tiêu</b> ở trên, mở bằng <b>Chrome</b>.</span></li>
+      <li><span class="num">2</span><span>Bấm nút <b>menu</b> <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="18.5" r="1.7" fill="currentColor"/></svg> ở góc trên bên phải.</span></li>
+      <li><span class="num">3</span><span>Chọn <b>Cài đặt ứng dụng</b> hoặc <b>Thêm vào màn hình chính</b>.</span></li>
+    </ol>
+  </section>
+
+  <p class="foot">Sau khi cài, luôn mở app bằng biểu tượng trên màn hình chính.</p>
+</main>
+<script>
+(function () {
+  var ua = navigator.userAgent || '';
+  var ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var android = /Android/i.test(ua);
+  var show = function (id) { ['v-desktop', 'v-ios', 'v-android'].forEach(function (x) { document.getElementById(x).hidden = x !== id; }); };
+  if (ios) {
+    show('v-ios');
+    // Trình duyệt trong app (Zalo, Facebook, Messenger, Instagram, TikTok...) hoặc Chrome/Firefox trên iPhone
+    if (/CriOS|FxiOS|EdgiOS|OPiOS|FBAN|FBAV|FB_IAB|Instagram|Zalo|Line\/|TikTok|musical_ly|BytedanceWebview|GSA\//i.test(ua)) document.getElementById('not-safari').hidden = false;
+  } else if (android) show('v-android');
+  var link = 'https://anhipt.github.io/chi-tieu/';
+  Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'), function (b) {
+    b.addEventListener('click', function () {
+      var done = function () { b.textContent = 'Đã chép link'; setTimeout(function () { b.textContent = 'Chép link'; }, 2000); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { window.prompt('Chép link này:', link); });
+      else window.prompt('Chép link này:', link);
+    });
+  });
+})();
+</script>
+</body>
+</html>

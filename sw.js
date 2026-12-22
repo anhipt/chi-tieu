@@ -1,5 +1,5 @@
 // Cho app mở được khi không có mạng. Đổi VERSION mỗi lần cập nhật.
-const VERSION = 'v3.2.0';
+const VERSION = 'v3.2.1';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/db.js', 'js/parse.js', 'js/lunar.js', 'js/categories.js', 'js/scan.js', 'js/inbox.js', 'js/voice.js', 'js/ghinbox.js', 'js/theme.js', 'js/numwords.js', 'js/money.js', 'js/smart.js', 'js/backup.js', 'js/query.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 const SHELL_CACHE = 'shell-' + VERSION;
 const OCR_CACHE = 'ocr-v1';
@@ -13,7 +13,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  if (url.pathname.endsWith('/inbox.json')) return;
+  if (url.pathname.endsWith('/inbox.json') || url.pathname.includes('/cai-dat/')) return;
   if (url.pathname.includes('/vendor/')) {
     // Bộ đọc chữ: tải 1 lần rồi giữ lại
     e.respondWith(caches.open(OCR_CACHE).then(async (c) => (await c.match(e.request)) || fetch(e.request).then((r) => { if (r.ok) c.put(e.request, r.clone()); return r; })));
