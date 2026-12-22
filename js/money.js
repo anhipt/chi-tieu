@@ -329,10 +329,11 @@ const OUT_WORDS = /\b(thanh toan|chuyen tien|da chuyen|chuyen den|chuyen cho|chu
 // Bản 3.4: app ngân hàng, ví gửi nhiều quảng cáo. Chỉ ghi khi thông báo giống biến động số dư thật.
 const PROMO_RE = /uu dai|khuyen mai|\bgiam (gia|ngay|toi|den|them|\d)|voucher|ma giam|coupon|\bdeal\b|flash ?sale|freeship|mien phi|qua tang|tang ngay|\btang\b|trung thuong|co hoi|toi da|len den|chi tu|chi con|cashback|hoan tien (toi|len|den)|nhan ngay|san (sale|ngay|deal)|\d+ ?%|ngay vang|bat ngo|mo ngay|kham pha|dang ky|nhanh tay|dung ngay|thu ngay|xem ngay|chi voi|duy nhat|hap dan|soc|si[eê]u|lai suat|vay (ngay|nhanh|tieu dung)|han muc|bao hiem/;
 const PERSONAL_RE = /(ban|quy khach|qk) (vua|da)\b|bien dong|ghi co|ghi no|\btk \S*\d|tai khoan \S*\d/;
-const STRONG_RE = /bien dong|ghi co|ghi no|\bgd\b|giao dich|(ban|quy khach|qk) (vua|da)\b|\bda (nhan|chuyen|thanh toan|nap|rut|mua|tra)\b|nhan duoc|vua nhan|bi tru|duoc cong|tru tien|cong tien|thanh cong|\btk \S*\d|tai khoan \S*\d/;
+const STRONG_RE = /bien dong|ghi co|ghi no|\bgd\b|giao dich|(ban|quy khach|qk) (vua|da)\b|\bda (nhan|chuyen|thanh toan|nap|rut|mua|tra)\b|nhan duoc|vua nhan|nhan tien|chuyen khoan|loi nhan|bi tru|duoc cong|tru tien|cong tien|thanh cong|\btk \S*\d|tai khoan \S*\d/;
 export function isNotice(text) { return NOTICE_TAG.test(String(text || '')); }
 export function parseBankNotice(text, { now } = {}) {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  // Phím tắt gửi tiêu đề và nội dung thông báo trên hai dòng: giữ chỗ ngắt thành dấu chấm
+  const t = String(text || '').replace(/\s*\n\s*/g, '. ').replace(/\.\s*\./g, '.').replace(/\s+/g, ' ').trim();
   const tag = t.match(NOTICE_TAG);
   if (!tag) return null;
   const app = tag[1].trim();
@@ -360,7 +361,9 @@ export function parseBankNotice(text, { now } = {}) {
     else if (inn && out) dir = n.search(IN_WORDS) < n.search(OUT_WORDS) ? 'in' : 'out';
   }
   if (!dir) return { app, body, skip: 'nodir', amount: amt.value, balance: bal ? bal.value : null };
-  const nd = (body.match(/(?:\bND|N[ộo]i dung|L[ờo]i nh[ắa]n)\s*[:\-]\s*(.+?)\s*(?:\.\s*(?:SD|S[ốo] d[ưu])\b|$)/i) || [])[1] || '';
+  let nd = (body.match(/(?:\bND|N[ộo]i dung(?: (?:giao d[ịi]ch|chuy[ểe]n kho[ảa]n|chuy[ểe]n ti[ềe]n|CK|GD))?|L[ờo]i nh[ắa]n)\s*[:\-]\s*(.+?)\s*(?:\.\s*(?:SD|S[ốo] d[ưu])\b|$)/i) || [])[1] || '';
+  nd = nd.replace(/[.\s]+$/, '').replace(/^["“”']+|["“”']+$/g, '').trim();
+  if (/^[A-Z0-9_\-\/.]{8,}$/i.test(nd) && /\d/.test(nd) && !/\s/.test(nd)) nd = ''; // mã giao dịch như OL_3211..._CH_..., không phải nội dung
   const END = '(?=\\s*(?:[.,:;]|$|\\d|\\b(?:lúc|luc|vào|vao|với|voi|nội dung|noi dung|ND|SD)\\b))';
   const party = (body.match(new RegExp((dir === 'in' ? '(?:^|\\s)(?:từ|tu)\\s+' : '(?:^|\\s)(?:cho|tới|toi|đến|den)\\s+') + '([^.,:;\\d]{3,40}?)' + END, 'i')) || [])[1] || '';
   const d = body.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/), tm = body.match(/(?:^|[^\d])(\d{1,2})[:h](\d{2})(?::\d{2})?(?!\d)/);

@@ -394,5 +394,11 @@ eq('tin không giống giao dịch', SK('TB MoMo: Hoá đơn điện tháng 12 c
 eq('giao dịch thật vẫn ghi dù có chữ ưu đãi', SK('TB MoMo: Bạn vừa thanh toán thành công 120.000đ cho Grab. Nhận ưu đãi 10% lần sau'), 'out 120000');
 eq('biến động số dư vẫn ghi', SK('TB Agribank: Biến động số dư TK 5300xxx: -80.000 VND. SD 1.200.000 VND. ND: an sang'), 'out 80000');
 eq('nhận tiền vẫn ghi', SK('TB ZaloPay: Bạn đã nhận 200.000đ từ TRAN B'), 'in 200000');
+
+// Mẫu thật (số tài khoản, tên đã thay): phím tắt gửi tiêu đề và nội dung trên hai dòng
+const BN2 = (t) => { const r = parseBankNotice(t, { now: '2026-12-23T00:45' }); return r.ok ? [r.dir, r.amount, r.content, r.party] : r.skip; };
+eq('MoMo nhận chuyển khoản (tiêu đề + nội dung)', BN2('TB MoMo: Nhận tiền chuyển khoản từ TRAN VAN BINH\nSố tiền 18.000 ₫, kèm lời nhắn: "TRAN VAN BINH chuyen tien".'), ['in', 18000, 'TRAN VAN BINH chuyen tien', 'TRAN VAN BINH']);
+eq('Agribank biến động +18,000VND', BN2('TB Agribank: Agribank thông báo\nAgribank: 00:39 23/12/2026 Tài khoản 1234567890123: +18,000VND. Nội dung giao dịch: OL_1111111111_261223_CH_222222222222'), ['in', 18000, '', '']);
+eq('Agribank trừ tiền có nội dung', BN2('TB Agribank: Agribank thông báo\nAgribank: 08:10 23/12/2026 Tài khoản 1234567890123: -250,000VND. Nội dung giao dịch: tien dien thang 12'), ['out', 250000, 'tien dien thang 12', '']);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
