@@ -1,5 +1,5 @@
 // Cho app mở được khi không có mạng. Đổi VERSION mỗi lần cập nhật.
-const VERSION = 'v3.1.0';
+const VERSION = 'v3.2.0';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/db.js', 'js/parse.js', 'js/lunar.js', 'js/categories.js', 'js/scan.js', 'js/inbox.js', 'js/voice.js', 'js/ghinbox.js', 'js/theme.js', 'js/numwords.js', 'js/money.js', 'js/smart.js', 'js/backup.js', 'js/query.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 const SHELL_CACHE = 'shell-' + VERSION;
 const OCR_CACHE = 'ocr-v1';

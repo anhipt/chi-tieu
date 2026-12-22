@@ -37,6 +37,4 @@ export const DEFAULT_CATEGORIES = [
 
 export const DEFAULT_WALLETS = [
   { id: 'tien-mat', name: 'Tiền mặt', icon: '💵', color: '#2f9e44', opening: 0, order: 0 },
-  { id: 'agribank', name: 'Agribank', icon: '🏦', color: '#a4123f', opening: 0, order: 1 },
-  { id: 'momo', name: 'MoMo', icon: '🟪', color: '#a50064', opening: 0, order: 2 },
 ];

@@ -32,7 +32,9 @@ export function balanceOf(w, txs, dayKey) {
 const ALIASES = { momo: ['momo', 'vi momo'], agribank: ['agribank', 'agri'], 'tien-mat': ['tien mat', 'tm'] };
 function walletNames(w) {
   const names = new Set([norm(w.name), ...(ALIASES[w.id] || [])]);
-  if (w.rate) ['tui than tai', 'ttt'].forEach((n) => names.add(n));
+  if (/tui than tai/.test(norm(w.name))) ['tui than tai', 'ttt'].forEach((n) => names.add(n));
+  const bank = BANKS.find(([re]) => new RegExp(re).test(norm(w.name)));
+  if (bank) bank[0].split('|').map((x) => x.replace(/\\b/g, '').replace(/ \?/g, ' ').replace(/[^a-z0-9 ]/g, '').trim()).filter((x) => x.length >= 2).forEach((n) => names.add(n));
   return [...names].filter((n) => n.length >= 2);
 }
 /** Tìm các ví nhắc tới trong câu, theo thứ tự xuất hiện. */
@@ -213,7 +215,7 @@ export function parseBalanceScreen(text) {
 export function matchWallet(label, wallets) {
   const n = norm(label);
   if (/tui than tai/.test(n)) return (wallets.find((w) => w.rate) || wallets.find((w) => /tui than tai/.test(norm(w.name))) || {}).id || null;
-  if (/^(vi )?momo$/.test(n)) return (wallets.find((w) => w.id === 'momo') || {}).id || null;
+  if (/^(vi )?momo$/.test(n)) return (wallets.find((w) => w.id === 'momo') || wallets.find((w) => /momo/.test(norm(w.name))) || {}).id || null;
   const hit = findWallets(n, wallets)[0];
   if (hit) return hit.w.id;
   // OCR dính chữ ("víMoMo"): so khi bỏ hết khoảng trắng
@@ -318,7 +320,9 @@ export function runningBalances(wallets, txs) {
 // ---------- Thông báo của app Agribank, MoMo (bản 2.7) ----------
 // Phím tắt "Khi nhận thông báo" gửi về câu dạng "TB Agribank: <nội dung thông báo>" hoặc "TB MoMo: ...".
 // Chưa có mẫu thật nên đọc kiểu chung: số tiền có dấu +/− hoặc chữ chỉ chiều tiền, số dư sau "SD"/"Số dư", nội dung sau "ND"/"Nội dung".
-const NOTICE_TAG = /^\s*\[?\s*tb\s*[:\-]?\s*(agribank|agri|momo)\s*\]?\s*[:\-]?\s*/i;
+// Bản 3.2: sau TB là tên ví trong app của mỗi người ("TB Vietcombank:", "TB ZaloPay:")
+const NOTICE_TAG = /^\s*\[?\s*tb\s*[:\-]?\s*([^:\]\n]{2,40}?)\s*\]?\s*:\s*/i;
+const EWALLET_RE = /momo|zalo ?pay|shopee ?pay|viettel ?money|vnpay|vi dien tu|\bvi\b/;
 const NOTICE_AMT = /([+\-−]\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?:\s*(?:vnd|vnđ|đồng|dong|đ|₫|d)(?![a-zà-ỹ]))/gi;
 const IN_WORDS = /\b(nhan duoc|da nhan|nhan tien|ban nhan|tien vao|ghi co|cong tien|duoc cong|hoan tien|hoan tra|nap tien thanh cong vao vi|nap thanh cong vao vi|tien ve)\b/;
 const OUT_WORDS = /\b(thanh toan|chuyen tien|da chuyen|chuyen den|chuyen cho|chuyen toi|tru tien|bi tru|ghi no|rut tien|tien ra|da mua|mua hang|nap tien dien thoai|tra tien)\b/;
@@ -327,7 +331,8 @@ export function parseBankNotice(text, { now } = {}) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   const tag = t.match(NOTICE_TAG);
   if (!tag) return null;
-  const app = /momo/i.test(tag[1]) ? 'momo' : 'agribank';
+  const app = tag[1].trim();
+  const isEw = EWALLET_RE.test(norm(app));
   const body = t.slice(tag[0].length).trim();
   const n = norm(body);
   if (/\botp\b|ma xac thuc|ma xac nhan|mat khau|dang nhap|ma kich hoat/.test(n)) return { app, body: '', skip: 'otp' };
@@ -341,7 +346,7 @@ export function parseBankNotice(text, { now } = {}) {
   let dir = amt.sign === '+' ? 'in' : amt.sign === '-' ? 'out' : null;
   const ttt = /tui than tai/.test(n);
   if (!dir && ttt) dir = /\b(rut|chuyen ve vi|ve vi)\b/.test(n) ? 'in' : /\b(nap|gui|bo vao|chuyen vao|tich luy)\b/.test(n) ? 'out' : null;
-  if (!dir && app === 'momo' && /\bnap (tien )?(thanh cong|vao vi)|\bda nap\b/.test(n) && !/dien thoai|data|the cao/.test(n)) dir = 'in';
+  if (!dir && isEw && /\bnap (tien )?(thanh cong|vao vi)|\bda nap\b/.test(n) && !/dien thoai|data|the cao/.test(n)) dir = 'in';
   if (!dir) {
     const inn = IN_WORDS.test(n), out = OUT_WORDS.test(n);
     if (inn && !out) dir = 'in'; else if (out && !inn) dir = 'out';

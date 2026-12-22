@@ -225,14 +225,14 @@ eq('chuyển ví: số dư 2 đầu', [balanceOf({ id: 'momo', opening: 5000 }, 
 eq('định kỳ: tháng đầu', [firstRecurringMonth(1, new Date(2026, 11, 17)), firstRecurringMonth(20, new Date(2026, 11, 17))], ['2027-01', '2026-12']);
 const due = recurringDue({ id: 'a', type: 'expense', amount: 11000, day: 31, nextMonth: '2026-11' }, new Date(2027, 1, 28));
 eq('định kỳ: bù tháng, ngày cuối tháng', [due.txs.map((t) => t.date.slice(0, 10)), due.nextMonth], [['2026-11-30', '2026-12-31', '2027-01-31', '2027-02-28'], '2027-03']);
-const MOMO_SCREEN = 'Trung Tâm Tài Chính\nTài sản Phải trả\nTổng tài sản hôm nay\n512.340đ ©\nSo với 01/01/2026 ~ 42đ Thu gọn\nTúi Thần Tài 431.208đ >\nT 42đ\nAgribank © 61.500đ >\nVí MoMo 19.050đ >\nCác tài sản còn lại 740đ >\nMỗi ngày, Bạn có cơ hội\nKhoản dự phòng\nVí Trả Sau Vay Nhanh\n10.000.000đ 50.000.000đ';
-eq('ảnh MoMo: 4 dòng, bỏ tổng và hạn mức', parseBalanceScreen(MOMO_SCREEN).map((r) => [r.label, r.amount, matchWallet(r.label, WL)]), [['Túi Thần Tài', 431208, 'ttt'], ['Agribank', 61500, 'agribank'], ['Ví MoMo', 19050, 'momo'], ['Các tài sản còn lại', 740, null]]);
-eq('ảnh MoMo theo cột', parseBalanceScreen('Tài sản\nTúi Thần Tài\nAgribank\n431.208đ\n↑ 42đ\n61.500đ').map((r) => [r.label, r.amount]), [['Túi Thần Tài', 431208], ['Agribank', 61500]]);
+const MOMO_SCREEN = 'Trung Tâm Tài Chính\nTài sản Phải trả\nTổng tài sản hôm nay\n321.500đ ©\nSo với 01/01/2026 ~ 17đ Thu gọn\nTúi Thần Tài 200.150đ >\nT 17đ\nAgribank © 80.000đ >\nVí MoMo 40.600đ >\nCác tài sản còn lại 750đ >\nMỗi ngày, Bạn có cơ hội\nKhoản dự phòng\nVí Trả Sau Vay Nhanh\n10.000.000đ 50.000.000đ';
+eq('ảnh MoMo: 4 dòng, bỏ tổng và hạn mức', parseBalanceScreen(MOMO_SCREEN).map((r) => [r.label, r.amount, matchWallet(r.label, WL)]), [['Túi Thần Tài', 200150, 'ttt'], ['Agribank', 80000, 'agribank'], ['Ví MoMo', 40600, 'momo'], ['Các tài sản còn lại', 750, null]]);
+eq('ảnh MoMo theo cột', parseBalanceScreen('Tài sản\nTúi Thần Tài\nAgribank\n200.150đ\n↑ 17đ\n80.000đ').map((r) => [r.label, r.amount]), [['Túi Thần Tài', 200150], ['Agribank', 80000]]);
 eq('ảnh Agribank: số dư khả dụng, bỏ số TK và giao dịch', parseBalanceScreen('Agribank E-Mobile Banking\nTài khoản thanh toán\n4600205123456\nSố dư khả dụng\n12.345.678 VND\nLịch sử giao dịch\n16/12/2026 -50.000 VND\nCHUYEN TIEN 200.000 VND').map((r) => [r.label, r.amount]), [['Agribank', 12345678]]);
 eq('ảnh VCB: bỏ hạn mức thẻ', parseBalanceScreen('VCB Digibank\nTài khoản nguồn 1012345678\nSố dư: 5,432,100 VND\nHạn mức thẻ tín dụng 30,000,000 VND').map((r) => [r.label, r.amount]), [['Vietcombank', 5432100]]);
 eq('số dư đang ẩn', parseBalanceScreen('ZaloPay\nSố dư ví\n******'), []);
 
-eq('ảnh MoMo thật (chữ OCR đã lưu)', parseBalanceScreen(readFileSync(here('./momo-tttc.ocr.txt'), 'utf8')).map((r) => [r.amount, matchWallet(r.label, WL)]), [[431208, 'ttt'], [61500, 'agribank'], [19050, 'momo'], [740, null]]);
+eq('ảnh MoMo thật (chữ OCR đã lưu)', parseBalanceScreen(readFileSync(here('./momo-tttc.ocr.txt'), 'utf8')).map((r) => [r.amount, matchWallet(r.label, WL)]), [[200150, 'ttt'], [80000, 'agribank'], [40600, 'momo'], [750, null]]);
 // --- Quỹ tiết kiệm (bản 1.7) ---
 const GL = [{ id: 'g1', name: 'IELTS', saved: 300000 }, { id: 'g2', name: 'Ống heo' }];
 const sv = (s) => { const r = parseSaving(s, GL, WL, { lastWallet: 'agribank', now: NOW }); return r && [r.amount, r.goalId, r.walletId, r.dir]; };
@@ -287,7 +287,7 @@ eq('số dư trước/sau theo thời gian, khoản cũ ghi sau vẫn đúng ch�
 eq('chuyển ví có số dư cả hai ví', RB.get('c').map((r) => [r.walletId, r.before, r.after]), [['mm', 1000, 500], ['tm', 50000, 50500]]);
 
 // Bản 2.7: thông báo Agribank, MoMo
-const BN = (t) => { const r = parseBankNotice(t, { now: '2026-12-19T10:00' }); return r && (r.ok ? [r.app, r.dir, r.amount, r.balance, r.content, r.party, !!r.ttt] : [r.app, r.skip]); };
+const BN = (t) => { const r = parseBankNotice(t, { now: '2026-12-19T10:00' }); return r && (r.ok ? [r.app.toLowerCase(), r.dir, r.amount, r.balance, r.content, r.party, !!r.ttt] : [r.app.toLowerCase(), r.skip]); };
 eq('TB Agribank dạng SMS', BN('TB Agribank: Agribank: 16/12/2026 14:25 Tai khoan 5300205123456: -500,000VND. SD: 1,234,567VND. ND: chuyen tien MOMO'), ['agribank', 'out', 500000, 1234567, 'chuyen tien MOMO', '', false]);
 eq('TB Agribank có dấu, Số dư, Nội dung', BN('TB Agribank: Biến động số dư TK 5300xxx456: +2.000.000 VND lúc 09:10 19/12/2026. Số dư: 3.250.000 VND. Nội dung: luong thang 12'), ['agribank', 'in', 2000000, 3250000, 'luong thang 12', '', false]);
 eq('TB MoMo nhận tiền', BN('TB MoMo: Bạn vừa nhận được 50.000đ từ NGUYEN VAN A. Lời nhắn: tra tien com'), ['momo', 'in', 50000, null, 'tra tien com', 'NGUYEN VAN A', false]);
@@ -352,5 +352,13 @@ eq('câu không chia', [SP('50k ăn trưa'), SP('chia tiền điện 400k')], [n
 eq('chia đều tròn nghìn, mình gánh lẻ', splitEqual(1000000, 3), [334000, 333000, 333000]);
 eq('chia đều 4', splitEqual(1000000, 4), [250000, 250000, 250000, 250000]);
 eq('tìm khoản nợ cũ theo tên', [findLentDebt('anh Tuấn', [{ id: 'x', name: 'Tuấn', dir: 'lent' }])?.id, findLentDebt('Tuấn', [{ id: 'y', name: 'Tuấn', dir: 'owe' }])], ['x', null]);
+
+// Bản 3.2: ví của người dùng mới (mã ví ngẫu nhiên, tên tự đặt)
+const NW = [{ id: 'tien-mat', name: 'Tiền mặt' }, { id: 'w1', name: 'Vietcombank' }, { id: 'w2', name: 'ZaloPay' }, { id: 'w3', name: 'MoMo' }];
+eq('ví mới: "vcb" là Vietcombank', walletFromText('50k ăn trưa bằng vcb', NW), { walletId: 'w1', text: '50k ăn trưa' });
+eq('ví mới: chuyển zalopay sang vietcombank', (({ from, to }) => [from, to])(parseTransfer('chuyển 200k từ zalopay sang vietcombank', NW, { lastWallet: 'w1' })), ['w2', 'w1']);
+eq('ví mới: ảnh MoMo tìm ví theo tên', matchWallet('Ví MoMo', NW), 'w3');
+eq('thông báo theo tên ví bất kỳ', BN('TB Vietcombank: TK 0071xxx: -150,000VND luc 10:00. SD 2,000,000VND. ND: tien dien'), ['vietcombank', 'out', 150000, 2000000, 'tien dien', '', false]);
+eq('thông báo ví ZaloPay nạp vào ví', BN('TB ZaloPay: Nạp tiền thành công 300.000đ vào ví').slice(0, 3), ['zalopay', 'in', 300000]);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

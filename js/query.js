@@ -82,7 +82,7 @@ export function parseQuery(text, { cats = [], wallets = [], debts = [], now = ne
 
   // ---- Ví ----
   let walletId = null;
-  const names = wallets.map((w) => ({ w, ns: [norm(w.name), ...(w.rate ? ['tui than tai', 'ttt'] : []), ...(w.id === 'tien-mat' ? ['tien mat'] : [])] }));
+  const names = wallets.map((w) => ({ w, ns: [norm(w.name), ...(/tui than tai/.test(norm(w.name)) ? ['tui than tai', 'ttt'] : []), ...(w.id === 'tien-mat' ? ['tien mat'] : [])] }));
   let best = null;
   for (const { w, ns } of names) for (const n of ns) if (n.length >= 2 && t.includes(` ${n} `) && (!best || n.length > best.n.length)) best = { w, n };
   if (best) { walletId = best.w.id; t = t.replace(new RegExp(`\\s(?:(?:bang|qua|tu|trong|o|vao)\\s)?(?:vi\\s)?${best.n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s`), ' '); }

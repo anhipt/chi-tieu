@@ -491,3 +491,18 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .sp-recent { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 2px 0; }
 .sp-recent button { border: 0; border-radius: 999px; padding: 7px 12px; background: var(--surface); color: var(--accent); font-size: 13px; }
 .sp-sum { padding: 12px 4px 0; font-size: 14px; color: var(--text-2); line-height: 1.45; }
+
+/* 3.2 Chọn ví lần đầu, thẻ TB */
+.ws-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ws-chips button, .tb-tags button { border: 0; border-radius: 999px; padding: 8px 12px; background: var(--surface); color: var(--text-2); font-size: 14px; }
+.ws-chips button.on { background: var(--accent); color: #fff; }
+.ws-add { display: flex; gap: 8px; margin-top: 12px; }
+.ws-add input { flex: 1; min-width: 0; border: 0; border-radius: 12px; padding: 11px 12px; background: var(--surface); color: var(--text); font-size: 16px; }
+.ws-add button { flex: none; border: 0; border-radius: 12px; padding: 0 16px; background: var(--surface-2); color: var(--accent); font-weight: 700; }
+.ws-row { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--surface-2); }
+.ws-row:first-child { border-top: 0; }
+.ws-ic { flex: none; font-size: 20px; width: 28px; text-align: center; }
+.ws-n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.ws-row input { flex: none; width: 130px; border: 0; border-radius: 10px; padding: 9px 10px; background: var(--surface-2); color: var(--text); font-size: 16px; text-align: right; }
+.tb-tags { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 8px; }
+.tb-tags button { color: var(--accent); }

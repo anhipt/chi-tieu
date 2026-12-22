@@ -6,7 +6,6 @@ import { getMeta, setMeta } from './db.js';
 
 export const DEFAULT_REPO_NAME = 'chi-tieu-inbox';
 // Máy đã kết nối trước bản 1.5 chỉ lưu mã, kho khi đó cố định là kho này.
-const LEGACY_REPO = 'anhipt/chi-tieu-inbox';
 const LS_TOKEN = 'chitieu.ghToken';
 const LS_REPO = 'chitieu.ghRepo';
 
@@ -31,7 +30,10 @@ export async function ghConfig() {
   const lsToken = lsGet(LS_TOKEN), lsRepo = lsGet(LS_REPO);
   if (!token && looksLikeToken(lsToken)) { token = lsToken; await setMeta('ghToken', token); }
   if (!repo && normalizeRepo(lsRepo)) { repo = normalizeRepo(lsRepo); await setMeta('ghRepo', repo); }
-  if (token && !repo) { repo = LEGACY_REPO; await setMeta('ghRepo', repo); }
+  if (token && !repo) {
+    // Máy cũ có mã mà chưa lưu tên kho: lấy tên tài khoản GitHub của chính mã đó
+    try { const r = await fetch('https://api.github.com/user', { headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' } }); const u = r.ok ? await r.json() : null; if (u && u.login) { repo = `${u.login}/${DEFAULT_REPO_NAME}`; await setMeta('ghRepo', repo); } } catch (e) { /* lần sau thử lại */ }
+  }
   if (token && lsToken !== token) lsSet(LS_TOKEN, token);
   if (repo && lsRepo !== repo) lsSet(LS_REPO, repo);
   return { token: token || null, repo: repo || null };
@@ -112,10 +114,11 @@ export async function ghStatus() {
 export async function ghPull(onItems) {
   const { token, repo } = await ghConfig();
   if (!token) return 0;
+  const legacy = await getMeta('ghLegacyRepo', null);
   const list = await gh(repo, '/issues?state=open&per_page=100&sort=created&direction=asc', { token });
   const items = (list || []).filter((i) => !i.pull_request).map((i) => ({
     // Kho cũ giữ dạng mã cũ để không ghi trùng; kho khác thì kèm tên kho để đổi kho không đụng số issue cũ.
-    id: repo === LEGACY_REPO ? 'gh-' + i.number : `gh-${repo.toLowerCase()}#${i.number}`,
+    id: legacy && legacy === repo ? 'gh-' + i.number : `gh-${repo.toLowerCase()}#${i.number}`,
     number: i.number,
     text: [i.title, i.body].filter(Boolean).join(' ').trim(),
     created: Date.parse(i.created_at),

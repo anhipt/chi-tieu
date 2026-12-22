@@ -44,7 +44,10 @@ const SVG = {
 
 // ================= Dữ liệu =================
 async function load() {
-  if (!(await getMeta('seeded', false))) {
+  const seededBefore = await getMeta('seeded', false);
+  if (seededBefore && (await getMeta('walletsSetup', null)) === null) await setMeta('walletsSetup', true);
+  if (!seededBefore) {
+    await setMeta('walletsSetup', false);
     await db.putMany('wallets', DEFAULT_WALLETS.map((w) => ({ ...w, balanceSet: false })));
     await db.putMany('categories', DEFAULT_CATEGORIES.map((c, i) => ({ ...c, order: i })));
     await setMeta('seeded', true);
@@ -65,6 +68,12 @@ async function load() {
   S.debts = await getMeta('debts', []);
   S.topup = await getMeta('topup', {});
   S.siriPending = await getMeta('siriPending', []);
+  S.walletsSetup = await getMeta('walletsSetup', true);
+  // Kho hộp thư cũ dùng mã issue dạng gh-số: nhớ tên kho đó trên máy này thay vì ghi cứng trong mã nguồn
+  if ((await getMeta('ghLegacyRepo', null)) === null) {
+    const r = await getMeta('ghRepo', null);
+    await setMeta('ghLegacyRepo', r && S.txs.some((t) => /^siri-gh-\d+$/.test(t.id)) ? r : '');
+  }
   S.tbLog = await getMeta('tbLog', []);
   // Bản 2.5: khoản từ Siri không có số tiền trước đây vào sổ thành "Thiếu số tiền". Chuyển sang danh sách câu nói chờ xem, câu nhắc tối thì bỏ.
   if (!(await getMeta('mig25', false))) {
@@ -350,13 +359,87 @@ function closeComposer() {
   $('#view').classList.remove('has-composer');
 }
 
+function walletHint() {
+  const w = S.wallets.find((x) => x.id !== 'tien-mat' && !x.rate) || S.wallets[0];
+  return `120 nghìn đi chợ ${w ? w.name.toLowerCase() : 'tiền mặt'}`;
+}
+/** Ảnh chuyển khoản: tên app đọc được (vd 'momo', 'agribank') → ví trong app của người này. */
+function scanWallet(label) {
+  if (label && wallet(label)) return label;
+  const m = label ? matchWallet(label, S.wallets) : null;
+  return m || S.lastWallet;
+}
+
+// ---------- Chọn ví lúc mở app lần đầu (bản 3.2) ----------
+const WALLET_PRESETS = [
+  ['Tiền mặt', '💵', '#2f9e44', 'cash'],
+  ['Vietcombank', '🏦', '#0b7a3e', 'bank'], ['Techcombank', '🏦', '#e31837', 'bank'], ['MB', '🏦', '#1e3a8a', 'bank'], ['BIDV', '🏦', '#0f6a6a', 'bank'],
+  ['VietinBank', '🏦', '#0a4ea3', 'bank'], ['Agribank', '🏦', '#a4123f', 'bank'], ['ACB', '🏦', '#1d4ed8', 'bank'], ['TPBank', '🏦', '#6b21a8', 'bank'],
+  ['VPBank', '🏦', '#15803d', 'bank'], ['Sacombank', '🏦', '#0369a1', 'bank'], ['Cake', '🏦', '#db2777', 'bank'], ['Timo', '🏦', '#0f766e', 'bank'],
+  ['MoMo', '📱', '#a50064', 'ewallet'], ['ZaloPay', '📱', '#0068ff', 'ewallet'], ['ShopeePay', '📱', '#ee4d2d', 'ewallet'], ['Viettel Money', '📱', '#e11d48', 'ewallet'],
+];
+function openWalletSetup() {
+  const have = new Set(S.wallets.map((w) => stripVN(w.name)));
+  const picked = new Map(S.wallets.map((w) => [stripVN(w.name), { name: w.name, icon: w.icon, color: w.color, id: w.id, bal: w.balanceSet ? walletBalance(w) : '' }]));
+  openSheet({
+    title: 'Ví của bạn', left: 'Để sau', right: 'Xong',
+    body: `<p class="note" style="padding:0 4px 12px">Chọn những nơi bạn để tiền. Thêm, sửa hay xoá sau ở Tài chính.</p>
+      <div class="ws-chips" id="ws-chips">${WALLET_PRESETS.map(([n, ic]) => `<button data-n="${esc(n)}" class="${have.has(stripVN(n)) ? 'on' : ''}">${ic} ${esc(n)}</button>`).join('')}</div>
+      <div class="ws-add"><input id="ws-new" placeholder="Ví khác, vd: Shinhan, ví tiết kiệm" autocomplete="off"><button id="ws-add-btn">Thêm</button></div>
+      <div class="section-h"><span>Số dư hiện có</span><span class="muted">không bắt buộc</span></div>
+      <div class="card" id="ws-list"></div>`,
+    onMount(el, api) {
+      const draw = () => {
+        $('#ws-list', el).innerHTML = [...picked.values()].map((w, i) => `<div class="ws-row"><span class="ws-ic">${w.icon}</span><span class="ws-n">${esc(w.name)}</span><input class="num" data-i="${i}" inputmode="numeric" placeholder="Số dư" value="${w.bal !== '' && w.bal != null ? String(w.bal).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''}"></div>`).join('') || '<div class="empty" style="padding:18px">Chưa chọn ví nào.</div>';
+        const arr = [...picked.values()];
+        $$('#ws-list input', el).forEach((x) => (x.oninput = () => { const n = parseInt(x.value.replace(/\D/g, ''), 10); x.value = isNaN(n) ? '' : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); arr[+x.dataset.i].bal = isNaN(n) ? '' : n; }));
+      };
+      $$('#ws-chips [data-n]', el).forEach((b) => (b.onclick = () => {
+        const n = b.dataset.n, k = stripVN(n);
+        if (picked.has(k)) { picked.delete(k); b.classList.remove('on'); }
+        else { const p = WALLET_PRESETS.find((x) => x[0] === n); picked.set(k, { name: n, icon: p[1], color: p[2], bal: '' }); b.classList.add('on'); }
+        draw();
+      }));
+      const add = () => { const v = $('#ws-new', el).value.trim(); if (!v) return; const k = stripVN(v); if (!picked.has(k)) picked.set(k, { name: v, icon: /tiet kiem|sinh loi|tui than tai/.test(k) ? '💰' : '🏦', color: '#3b8cff', bal: '' }); $('#ws-new', el).value = ''; draw(); };
+      $('#ws-add-btn', el).onclick = add;
+      $('#ws-new', el).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+      draw();
+    },
+    onClose() { S.walletsSetup = true; setMeta('walletsSetup', true); },
+    async onRight(api) {
+      const list = [...picked.values()];
+      if (!list.length) { toast('Chọn ít nhất một ví'); return; }
+      const keep = new Set();
+      let order = 0;
+      for (const w of list) {
+        const old = w.id && wallet(w.id);
+        const o = old ? { ...old } : { id: stripVN(w.name) === 'tien mat' ? 'tien-mat' : uid(), name: w.name, icon: w.icon, color: w.color, opening: 0, balanceSet: false };
+        if (!old && wallet(o.id)) o.id = uid();
+        o.order = order++;
+        if (w.bal !== '' && w.bal != null) { const net = old ? walletBalance(old) - (old.opening || 0) : 0; o.opening = w.bal - net; o.balanceSet = true; }
+        await db.put('wallets', o);
+        const i = S.wallets.findIndex((x) => x.id === o.id); if (i >= 0) S.wallets[i] = o; else S.wallets.push(o);
+        keep.add(o.id);
+      }
+      for (const w of [...S.wallets]) {
+        if (keep.has(w.id) || S.txs.some((t) => t.walletId === w.id || t.toWalletId === w.id)) continue;
+        await db.del('wallets', w.id); S.wallets = S.wallets.filter((x) => x.id !== w.id);
+      }
+      const first = S.wallets.find((w) => w.id !== 'tien-mat') || S.wallets[0];
+      S.lastWallet = first.id; await setMeta('lastWallet', first.id); S.comp.walletId = first.id;
+      S.walletsSetup = true; await setMeta('walletsSetup', true);
+      api.close(); render(); toast(`Đã lưu ${list.length} ví`);
+    },
+  });
+}
+
 function openNameSheet() {
   openSheet({
     title: 'Tên của bạn', left: 'Bỏ qua', right: 'Lưu',
     body: `<p class="note" style="padding:0 4px 12px">App dùng tên này để chào bạn. Tên chỉ lưu trên máy này.</p>
       <div class="card"><div class="field"><label>Tên</label><input id="nm" value="${esc(S.userName)}" placeholder="VD: Minh" autocomplete="given-name" maxlength="30"></div></div>`,
     onMount(el) { setTimeout(() => $('#nm', el).focus(), 300); },
-    onClose() { setMeta('askedName', true); },
+    onClose() { setMeta('askedName', true); if (!S.walletsSetup) setTimeout(openWalletSetup, 350); },
     async onRight(api) {
       S.userName = $('#nm', api.el).value.trim().slice(0, 30);
       await setMeta('userName', S.userName); await setMeta('askedName', true);
@@ -379,7 +462,7 @@ function renderSo(v) {
 
 // ---------- Hỏi sổ (bản 3.0) ----------
 const SVG_SEARCH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
-const ASK_EXAMPLES = ['Tháng này chi bao nhiêu', 'Ăn uống tuần này', 'Cà phê tháng này', 'Thu chi tháng trước', 'MoMo hôm qua', 'Trên 500k tháng này', '7 ngày qua', 'Lương năm nay'];
+const ASK_EXAMPLES = () => ['Tháng này chi bao nhiêu', 'Ăn uống tuần này', 'Cà phê tháng này', 'Thu chi tháng trước', `${(S.wallets.find((w) => w.id !== 'tien-mat' && !w.rate) || S.wallets[0] || { name: 'Tiền mặt' }).name} hôm qua`, 'Trên 500k tháng này', '7 ngày qua', 'Lương năm nay'];
 function askResultHtml(text) {
   const q = parseQuery(text, { cats: S.cats, wallets: S.wallets, debts: S.debts, now: new Date() });
   const r = runQuery(S.txs, q, { cats: S.cats });
@@ -415,7 +498,7 @@ function openAskSheet(initial) {
   openSheet({
     title: 'Hỏi sổ', left: 'Xong',
     body: `<div class="ask-in"><span class="ai-ic">${SVG_SEARCH}</span><input id="ask-q" placeholder="Ăn uống tháng này bao nhiêu" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(initial || '')}"><button id="ask-x" aria-label="Xoá">✕</button></div>
-      <div class="ask-ex" id="ask-ex">${ASK_EXAMPLES.map((x) => `<button data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div class="ask-ex" id="ask-ex">${ASK_EXAMPLES().map((x) => `<button data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <div id="ask-res"></div>`,
     onMount(el) {
       const input = $('#ask-q', el);
@@ -479,7 +562,7 @@ function renderVi(v) {
       <button class="fin-tile" data-fin="no"><div class="ft-top"><span class="ft-ic" style="background:rgba(255,90,90,.16)">🤝</span>${chev}</div><div class="ft-n">Khoản nợ</div><div class="ft-v num ${f.owe ? 'neg' : ''}">${f.owe ? '−' + formatShort(f.owe) : 'Không nợ'}</div><div class="ft-x">${f.lent ? 'Nợ mình ' + formatShort(f.lent) : S.debts.length ? 'Không ai nợ mình' : 'Chưa ghi khoản nào'}</div></button>
       <button class="fin-tile" data-fin="kh"><div class="ft-top"><span class="ft-ic" style="background:rgba(255,176,32,.16)">🎯</span>${m.bTotal ? `<span class="ft-ring">${ring(bPct, 44, 5, bPct > 1 ? 'var(--expense)' : '#ffb020', 'var(--surface-2)', Math.round(bPct * 100) + '%')}</span>` : chev}</div><div class="ft-n">Ngân sách</div><div class="ft-v num">${m.bTotal ? `${formatShort(m.bSpent)} / ${formatShort(m.bTotal)}` : 'Chưa đặt'}</div><div class="ft-x">Định kỳ: ${S.recurring.length} khoản</div></button>
     </div>
-    <div class="fin-btns">${tt ? `<button class="fin-btn pri" data-topup="${tt.id}">${tt.icon} Nạp ${esc(tt.name)}</button>` : '<button class="fin-btn pri" id="w-add-ttt">💰 Thêm Túi Thần Tài</button>'}<button class="fin-btn" id="fin-tr">⇄ Chuyển ví</button><button class="fin-btn wide" data-split>🧾 Chia hoá đơn</button></div>`;
+    <div class="fin-btns">${tt ? `<button class="fin-btn pri" data-topup="${tt.id}">${tt.icon} Nạp ${esc(tt.name)}</button><button class="fin-btn" id="fin-tr">⇄ Chuyển ví</button><button class="fin-btn wide" data-split>🧾 Chia hoá đơn</button>` : '<button class="fin-btn pri" data-split>🧾 Chia hoá đơn</button><button class="fin-btn" id="fin-tr">⇄ Chuyển ví</button>'}</div>`;
   $('#bal-scan').onclick = startBalanceScan;
   $$('[data-fin]', v).forEach((b) => (b.onclick = () => openFinSheet(b.dataset.fin)));
   bindFin(v);
@@ -520,7 +603,7 @@ function bindFin(el) {
   const on = (sel, fn) => { const b = $(sel, el); if (b) b.onclick = fn; };
   $$('[data-w]', el).forEach((b) => (b.onclick = () => openWalletSheet(wallet(b.dataset.w))));
   on('#w-add', () => openWalletSheet(null));
-  on('#w-add-ttt', () => openWalletSheet(null, { name: 'Túi Thần Tài', icon: '💰', color: '#ffb020', saving: true }));
+  on('#w-add-ttt', () => openWalletSheet(null, { name: '', icon: '💰', color: '#ffb020', saving: true }));
   on('#fin-tr', () => { const a = S.lastWallet, b = (S.wallets.find((w) => w.id !== a) || {}).id; openTxSheet({ type: 'transfer', amount: 0, walletId: a, toWalletId: b, date: toLocalISO(new Date()), note: '', party: '' }, { isNew: true }); });
   $$('[data-topup]', el).forEach((b) => (b.onclick = () => openTopupSheet(wallet(b.dataset.topup))));
   on('#r-add', () => openRecurringSheet(null));
@@ -556,7 +639,7 @@ function renderThem(v) {
     ['name', '👤', 'Tên của bạn', S.userName || 'Chưa đặt', 'rgba(124,108,255,.18)'],
     ['siri', '🎙', 'Ghi bằng Siri', 'Hộp thư GitHub', 'rgba(61,220,151,.16)'],
     ['scan', '🧾', 'Quét ảnh', 'Chuyển khoản, số dư', 'rgba(59,140,255,.16)'],
-    ['tb', '🏦', 'Tự ghi thông báo', S.tbLog.length ? `${S.tbLog.filter((e) => e.kind === 'ok').length} khoản đã ghi` : 'Agribank, MoMo', 'rgba(164,18,63,.2)'],
+    ['tb', '🏦', 'Tự ghi thông báo', S.tbLog.length ? `${S.tbLog.filter((e) => e.kind === 'ok').length} khoản đã ghi` : 'Ngân hàng, ví điện tử', 'rgba(164,18,63,.2)'],
     ['theme', '🎨', 'Giao diện', (BACKGROUNDS[loadTheme().bg] || {}).name || '', 'rgba(216,74,166,.18)'],
     ['cats', '▦', 'Danh mục', `${S.cats.length} mục`, 'rgba(255,176,32,.16)'],
     ['backup', '⇪', 'Sao lưu', `${S.txs.length} khoản`, 'rgba(100,210,255,.16)'],
@@ -569,7 +652,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.1</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.2</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -595,8 +678,7 @@ function renderThem(v) {
           <li>Thêm <b>Hiển thị thông báo</b>, gõ: Đã đọc xong, mở Chi Tiêu bấm Dán chữ.</li>
           <li>Vào <b>Cài đặt → Trợ năng → Cảm ứng → Chạm vào mặt sau → Chạm ba lần</b>, chọn <b>Ghi CK</b>. Chạm hai lần để dành cho Ghi chi.</li>
         </ol></div>
-        <div class="section-h"><span>Tự ghi bằng SMS Agribank</span></div>
-        <div class="card"><div class="row"><div class="r-main"><div class="r-title">Đang tắt</div><div class="r-sub">Bật được khi bạn đăng ký SMS biến động số dư ở Agribank</div></div></div></div>` }),
+</div>` }),
     cats: () => openSheet({ title: 'Danh mục', left: 'Xong',
       body: `<div class="card"><button class="row" id="cat-add"><div class="r-main"><div class="r-title">Thêm danh mục</div><div class="r-sub">${S.cats.filter((c) => c.type === 'expense').length} mục chi, ${S.cats.filter((c) => c.type === 'income').length} mục thu</div></div><span class="chev">›</span></button>
         <button class="row" id="rules"><div class="r-main"><div class="r-title">Đã nhớ danh mục</div><div class="r-sub">${Object.keys(S.rules).length} nội dung, người nhận</div></div><span class="chev">›</span></button></div>`,
@@ -921,7 +1003,7 @@ function draftFromText(text, source) {
   const p = parseAgribankSms(text, opts) || parseReceipt(text, opts);
   if (!p.ok) return null;
   return {
-    type: p.type, amount: p.amount, categoryId: p.categoryId, walletId: p.wallet || 'agribank',
+    type: p.type, amount: p.amount, categoryId: p.categoryId, walletId: scanWallet(p.wallet),
     date: p.date, note: '', party: p.party, partyAccount: p.partyAccount, partyBank: p.partyBank,
     content: p.content, txRef: p.txRef, fee: p.fee, source, raw: text,
   };
@@ -1025,7 +1107,7 @@ function handleImportText(text, source) {
     return;
   }
   const draft = {
-    type: p.type, amount: p.amount, categoryId: p.categoryId, walletId: p.wallet || 'agribank',
+    type: p.type, amount: p.amount, categoryId: p.categoryId, walletId: scanWallet(p.wallet),
     date: p.date, note: '', party: p.party, partyAccount: p.partyAccount, partyBank: p.partyBank,
     content: p.content, txRef: p.txRef, fee: p.fee, source, raw: text,
   };
@@ -1247,10 +1329,10 @@ function openWalletSheet(w, preset = null) {
       <div class="field"><label>Biểu tượng</label><input id="w-icon" value="${esc(w ? w.icon : pre.icon || '🏦')}" style="max-width:80px"></div>
       <div class="field"><label>Số dư hiện tại</label>${moneyInput('w-bal', w && w.balanceSet ? cur : '', 'Chưa nhập')}</div>
       <div class="field"><label>Lãi suất %/năm</label><input id="w-rate" inputmode="decimal" autocomplete="off" value="${w && w.rate ? String(w.rate).replace('.', ',') : ''}" placeholder="${pre.saving ? 'VD: 4,5' : 'Không có'}"></div></div>
-      <p class="note" style="padding:12px 4px">Nhập số dư đang có trong tài khoản, app tự cộng trừ các khoản ghi sau đó. Ví sinh lời như Túi Thần Tài: nhập lãi suất năm đang hiện trong MoMo, mỗi sáng app tự cộng lãi của ngày hôm trước.</p>
+      <p class="note" style="padding:12px 4px">Nhập số dư đang có trong tài khoản, app tự cộng trừ các khoản ghi sau đó. Ví sinh lời (vd Túi Thần Tài của MoMo, tài khoản sinh lời của ngân hàng): nhập lãi suất năm, mỗi sáng app tự cộng lãi của ngày hôm trước.</p>
       ${!isNew && w.balanceSet ? '<div class="card"><button class="row" id="w-rec"><div class="r-main"><div class="r-title" style="color:var(--accent)">Đối soát số dư</div><div class="r-sub">Gõ hoặc quét ảnh số dư thật, app ghi phần chênh</div></div><span class="chev">›</span></button></div>' : ''}
       ${!isNew ? (() => { const h = S.txs.filter((t) => t.walletId === w.id || t.toWalletId === w.id).slice(0, 30); return h.length ? `<div class="section-h"><span>Lịch sử ví</span></div><div class="card">${h.map(txRow).join('')}</div>` : ''; })() : ''}
-      ${!isNew && !['tien-mat', 'agribank', 'momo'].includes(w.id) ? '<button class="danger" id="w-del">Xoá ví</button>' : ''}`,
+      ${!isNew && S.wallets.length > 1 ? '<button class="danger" id="w-del">Xoá ví</button>' : ''}`,
     onMount(el, api) {
       bindTxRows(el);
       const getBal = bindMoney(el, 'w-bal');
@@ -1734,7 +1816,7 @@ function openRecurringSheet(r) {
     body: `
       <div class="seg" style="display:flex;margin:0 auto 12px;width:max-content" id="rr-seg"><button data-type="expense">Chi</button><button data-type="income">Thu</button></div>
       <div class="card">
-        <div class="field"><label>Tên</label><input id="rr-note" value="${esc(d.note)}" placeholder="VD: Phí quản lý Agribank"></div>
+        <div class="field"><label>Tên</label><input id="rr-note" value="${esc(d.note)}" placeholder="VD: Phí quản lý tài khoản"></div>
         <div class="field"><label>Số tiền</label>${moneyInput('rr-amt', d.amount)}</div>
         <div class="field"><label>Ngày trong tháng</label><input id="rr-day" inputmode="numeric" value="${d.day}" style="max-width:80px"></div></div>
       <p class="note" style="padding:12px 4px 0">Tới ngày này mỗi tháng app tự ghi. Tháng ít ngày hơn thì ghi vào ngày cuối tháng.${!isNew ? ` Lần tới: ${nextRecurringDate(r).split('-').reverse().join('/')}.` : ''}</p>
@@ -1789,7 +1871,7 @@ function diffKinds(diff) {
     : [['phi', 'Phí ngân hàng'], ['transfer', 'Tiền rút ra chưa ghi'], ['khac', 'Chi khác']];
 }
 function defaultOther(w) {
-  const pref = w.rate ? (w.sourceId || 'momo') : 'tien-mat';
+  const pref = w.rate ? (w.sourceId || (wallet('momo') ? 'momo' : S.lastWallet)) : 'tien-mat';
   return (S.wallets.find((x) => x.id === pref && x.id !== w.id) || S.wallets.find((x) => x.id !== w.id) || {}).id;
 }
 function diffTx(w, diff, kind, otherId) {
@@ -2151,7 +2233,8 @@ function openPendingSheet() {
 
 // ---------- Tự ghi từ thông báo Agribank, MoMo (bản 2.7) ----------
 // Phím tắt "Khi nhận thông báo" gửi "TB Agribank: ..." hoặc "TB MoMo: ..." vào hộp thư GitHub như câu nói với Siri.
-const TB_NAME = { agribank: 'Agribank', momo: 'MoMo' };
+const TB_NAME = { agribank: 'Agribank', momo: 'MoMo' }; // nhật ký cũ (trước bản 3.2) lưu mã ví
+const tbName = (app) => TB_NAME[app] || app;
 const NEAR_MIN = 20;
 function tbWallet(app) { return wallet(app) ? app : matchWallet(app, S.wallets); }
 function tbLog(entry) { S.tbLog.unshift(entry); S.tbLog = S.tbLog.slice(0, 40); }
@@ -2159,7 +2242,7 @@ function tbLog(entry) { S.tbLog.unshift(entry); S.tbLog = S.tbLog.slice(0, 40); 
 async function handleNotice(it, id) {
   const p = parseBankNotice(it.text, { now: new Date(it.created) });
   const base = { id, at: it.created, app: p.app, text: p.skip === 'otp' ? '' : p.body };
-  const name = TB_NAME[p.app];
+  const name = tbName(p.app);
   if (!p.ok) {
     tbLog({ ...base, kind: 'skip', msg: p.skip === 'otp' ? 'Thông báo mã OTP, app không giữ chữ' : p.skip === 'noamount' ? 'Không có số tiền, bỏ qua' : 'Có số tiền nhưng không rõ tiền vào hay ra, chưa ghi' });
     return false;
@@ -2174,12 +2257,12 @@ async function handleNotice(it, id) {
   const dup = S.txs.find((t) => effectOn(t, wid) === sign * p.amount && (t.source === 'tb' ? t.raw === p.body && Math.abs((t.createdAt || 0) - it.created) <= 3 * 60000 : near(t)));
   if (dup) { tbLog({ ...base, kind: 'dup', msg: `Trùng với khoản đã có: ${dup.note || cat(dup.categoryId).name || 'chuyển ví'}`, txId: dup.id }); return false; }
   const when = toLocalISO(p.date);
-  const ttt = p.ttt && p.app === 'momo' ? S.wallets.find((x) => x.rate && x.id !== wid) : null;
+  const ttt = p.ttt ? S.wallets.find((x) => x.rate && x.id !== wid) : null;
   if (ttt) {
     const t = { id, createdAt: it.created, type: 'transfer', amount: p.amount, walletId: sign < 0 ? wid : ttt.id, toWalletId: sign < 0 ? ttt.id : wid,
       date: when, note: sign < 0 ? 'Nạp Túi Thần Tài' : 'Rút từ Túi Thần Tài', party: '', source: 'tb', raw: p.body };
     await db.put('tx', t); S.txs.push(t); S._bal = null;
-    tbLog({ ...base, kind: 'ok', msg: `Ghi chuyển ví ${formatShort(p.amount)} ${sign < 0 ? 'MoMo → ' + ttt.name : ttt.name + ' → MoMo'}`, txId: id });
+    tbLog({ ...base, kind: 'ok', msg: `Ghi chuyển ví ${formatShort(p.amount)} ${sign < 0 ? wallet(wid).name + ' → ' + ttt.name : ttt.name + ' → ' + wallet(wid).name}`, txId: id });
     return true;
   }
   // Tiền ra ở ví này, tiền vào ở ví kia (vd Agribank → MoMo) cùng số tiền, gần giờ: gộp thành một lần chuyển ví
@@ -2228,13 +2311,13 @@ function openNoticeSheet() {
   const fmtT = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())} ${d.getDate()}/${d.getMonth() + 1}`; };
   const row = (e) => `<div class="row tb-row"><div class="tx-ic ${e.kind === 'ok' ? 'tb-ok' : 'unknown'}">${e.kind === 'ok' ? '✓' : e.kind === 'dup' ? '=' : '·'}</div><div class="r-main">
       <div class="r-title wrap">${esc(e.msg)}</div>
-      <div class="r-sub">${TB_NAME[e.app] || ''} · ${fmtT(e.at)}${e.bal != null ? ` · báo số dư ${formatVND(e.bal)}${e.balOff ? `, app tính ${formatVND(e.appBal)}` : ', khớp app'}` : ''}</div>
+      <div class="r-sub">${esc(tbName(e.app) || '')} · ${fmtT(e.at)}${e.bal != null ? ` · báo số dư ${formatVND(e.bal)}${e.balOff ? `, app tính ${formatVND(e.appBal)}` : ', khớp app'}` : ''}</div>
       ${e.text ? `<div class="r-sub tb-raw">${esc(e.text)}</div>` : ''}</div></div>`;
   const mask = (x) => String(x || '').replace(/\d{6,}/g, (m) => '•••' + m.slice(-3));
   openSheet({
     title: 'Ghi từ thông báo', left: 'Xong',
-    body: `<div class="card"><p class="note" style="padding-top:16px">Mỗi khi app <b>Agribank</b> hoặc <b>MoMo</b> báo tiền vào, tiền ra trên iPhone, Phím tắt gửi chữ của thông báo vào kho GitHub riêng của bạn (cùng kho với Ghi bằng Siri). Mở Chi Tiêu là khoản đó vào sổ. Cần iOS 27 trở lên.</p>
-        <p class="note">Agribank: phải bật thông báo biến động số dư trong app Agribank E-Mobile Banking (Agribank thu 8.800đ/tháng). MoMo: thông báo giao dịch có sẵn.</p></div>
+    body: `<div class="card"><p class="note" style="padding-top:16px">Mỗi khi app ngân hàng hoặc ví điện tử báo tiền vào, tiền ra trên iPhone, Phím tắt gửi chữ của thông báo vào kho GitHub riêng của bạn (cùng kho với Ghi bằng Siri). Mở Chi Tiêu là khoản đó vào sổ. Cần iOS 27 trở lên.</p>
+        <p class="note">App ngân hàng phải bật thông báo biến động số dư. Một số ngân hàng thu phí cho dịch vụ này.</p></div>
       <div class="section-h"><span>Bước 1: phím tắt Ghi TB</span></div>
       <div class="card"><ol class="steps" style="padding-top:12px">
         <li>Làm phím tắt <b>Ghi chi</b> trước (Tiện ích → Ghi bằng Siri) nếu chưa có.</li>
@@ -2245,19 +2328,22 @@ function openNoticeSheet() {
       <div class="section-h"><span>Bước 2: tự động hoá cho từng app</span></div>
       <div class="card"><ol class="steps" style="padding-top:12px">
         <li>Phím tắt → tab <b>Tự động hoá</b> → <b>+</b> → chọn <b>Thông báo</b> (Notification).</li>
-        <li>Chọn app <b>Agribank E-Mobile Banking</b>. Ô từ khoá để trống. Tắt <b>Xác nhận trước khi chạy</b>. Bấm Tiếp.</li>
-        <li>Chọn <b>Tự động hoá trống mới</b>. Thêm tác vụ <b>Văn bản</b>, gõ <b>TB Agribank:</b> rồi chèn biến <b>Đầu vào phím tắt</b> (chính là thông báo).</li>
+        <li>Chọn app ngân hàng hoặc ví của bạn. Ô từ khoá để trống. Tắt <b>Xác nhận trước khi chạy</b>. Bấm Tiếp.</li>
+        <li>Chọn <b>Tự động hoá trống mới</b>. Thêm tác vụ <b>Văn bản</b>, gõ <b>TB</b>, tên ví y như trong Chi Tiêu, dấu hai chấm, rồi chèn biến <b>Đầu vào phím tắt</b> (chính là thông báo).</li>
         <li>Thêm tác vụ <b>Chạy phím tắt</b>, chọn <b>Ghi TB</b>, đầu vào chọn biến <b>Văn bản</b>. Lưu.</li>
-        <li>Làm lại như vậy cho app <b>MoMo</b>, chỗ gõ đổi thành <b>TB MoMo:</b></li>
+        <li>Làm lại cho từng app khác bạn dùng.</li>
       </ol>
-      <p class="note">Chuyển từ Agribank sang MoMo: hai thông báo cùng số tiền sẽ được gộp thành một lần chuyển ví. Đã ghi tay hoặc bấm Nạp Túi Thần Tài rồi thì thông báo trùng được bỏ qua. Thông báo quảng cáo không có số tiền thì bỏ qua. Thông báo mã OTP thì app không giữ chữ, nhưng chữ vẫn nằm trong kho GitHub riêng của bạn.</p>
+      <p class="note">Chữ cần gõ ở bước 3 cho các ví của bạn:</p>
+      <div class="tb-tags">${S.wallets.filter((w) => w.id !== 'tien-mat' && !w.rate).map((w) => `<button data-copy="TB ${esc(w.name)}:">TB ${esc(w.name)}:</button>`).join('') || '<span class="muted">Thêm ví ngân hàng hoặc ví điện tử ở Tài chính trước.</span>'}</div>
+      <p class="note">Chuyển giữa hai ví của bạn (vd ngân hàng sang ví điện tử): hai thông báo cùng số tiền được gộp thành một lần chuyển ví. Đã ghi tay rồi thì thông báo trùng được bỏ qua. Thông báo quảng cáo không có số tiền thì bỏ qua. Thông báo mã OTP thì app không giữ chữ, nhưng chữ vẫn nằm trong kho GitHub riêng của bạn.</p>
       <p class="note">iPhone có lúc bỏ sót thông báo khi nhiều cái đến cùng lúc. Thông báo nào có số dư thì app so số dư, lệch là báo ở Tổng quan để đối soát.</p></div>
       <div class="section-h"><span>Thông báo nhận gần đây</span>${S.tbLog.length ? '<button class="link" id="tb-copy">Chép mẫu</button>' : ''}</div>
       <div class="card">${S.tbLog.length ? S.tbLog.map(row).join('') : '<div class="empty">Chưa nhận thông báo nào.</div>'}</div>
       ${S.tbLog.length ? '<p class="note" style="padding:8px 4px 0">Chép mẫu: chép chữ các thông báo (số tài khoản đã che) để gửi nhờ chỉnh cách đọc.</p>' : ''}`,
     onMount(el) {
+      $$('.tb-tags [data-copy]', el).forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép ' + b.dataset.copy); } catch (e) { toast('Không chép được'); } }));
       if ($('#tb-copy', el)) $('#tb-copy', el).onclick = async () => {
-        const txt = S.tbLog.filter((e) => e.text).slice(0, 12).map((e) => `[${TB_NAME[e.app]}] ${mask(e.text)}\n→ ${e.msg}`).join('\n\n');
+        const txt = S.tbLog.filter((e) => e.text).slice(0, 12).map((e) => `[${tbName(e.app)}] ${mask(e.text)}\n→ ${e.msg}`).join('\n\n');
         try { await navigator.clipboard.writeText(txt); toast('Đã chép mẫu thông báo'); } catch (e) { toast('Không chép được'); }
       };
     },
@@ -2434,7 +2520,7 @@ async function renderGhCard() {
       <li>Thêm <b>Đọc văn bản</b> (Speak Text), gõ "Đã ghi" rồi chèn biến <b>Văn bản đã đọc chính tả</b>.</li>
       <li>Thử: nói <b>"Hey Siri, Ghi chi"</b>, rồi nói <b>"50 ăn trưa"</b>. Mở app là khoản đó vào sổ.</li>
     </ol>
-    <p class="note">Nói thêm "momo" hoặc "agribank" để ghi vào đúng ví.</p>
+    <p class="note">Nói thêm tên ví để ghi vào đúng ví, vd "${esc(walletHint())}".</p>
     <button class="row" id="gh-off"><div class="r-main"><div class="r-title" style="color:var(--expense)">Ngắt kết nối GitHub</div></div></button>`;
   $$('[data-copy]', box).forEach((b) => (b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép'); } catch (e) { window.prompt('Chép thủ công:', b.dataset.copy); }
@@ -2559,7 +2645,7 @@ async function renderSiriCard() {
       <li>Thêm <b>Đọc văn bản</b> (Speak Text) với <b>Nội dung của URL</b>.</li>
       <li>Thử: nói <b>"Hey Siri, Ghi chi"</b>, rồi nói <b>"50 ăn trưa"</b>. Siri đọc lại khoản vừa ghi.</li>
     </ol>
-    <p class="note">Nói thêm "momo" hoặc "agribank" để ghi vào đúng ví, ví dụ "120 nghìn đi chợ momo".</p>`;
+    <p class="note">Nói thêm tên ví để ghi vào đúng ví, vd "${esc(walletHint())}".</p>`;
   $$('[data-copy]', box).forEach((b) => (b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép'); } catch (e) { window.prompt('Chép thủ công:', b.dataset.copy); }
   }));
@@ -2587,6 +2673,7 @@ async function boot() {
   $('#tab-plus').onclick = () => openComposer(false);
   setTab('ghi');
   if (!(await getMeta('askedName', false))) setTimeout(openNameSheet, 400);
+  else if (!S.walletsSetup) setTimeout(openWalletSetup, 400);
   await runAutomations();
   watchKeyboard();
   // Nhận chữ từ link (?import=...) nếu mở bằng Safari
