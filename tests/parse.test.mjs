@@ -5,7 +5,7 @@ import { parseQuery, runQuery, isQuestion } from '../js/query.js';
 import { matchRule } from '../js/parse.js';
 import { quickPicks, weekSummary, findDup } from '../js/smart.js';
 import { DEFAULT_CATEGORIES } from '../js/categories.js';
-import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, walletFromText, parseNewLoan } from '../js/money.js';
+import { parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, balanceOf, parseBalanceScreen, matchWallet, parseSaving, goalSaved, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, walletFromText, parseNewLoan, parseSplit, splitEqual, findLentDebt } from '../js/money.js';
 
 let fail = 0, pass = 0;
 const eq = (name, got, want) => {
@@ -341,5 +341,16 @@ eq('chạy: tháng này chi, bỏ chuyển ví', RQ('tháng này chi bao nhiêu'
 eq('chạy: trên 500k', RQ('trên 500k tháng này'), [1, 600000]);
 eq('chạy: thu chi tháng này còn', RQ('thu chi tháng này'), [3, 1365000]);
 eq('chạy: cafe tháng trước', RQ('cà phê tháng trước'), [1, 40000]);
+
+// Bản 3.1: chia hoá đơn
+const SP = (x) => { const r = parseSplit(x, W8, { now: NOW }); return r && [r.amount, r.note, r.walletId, r.names.join('|'), r.n]; };
+eq('chia 4 với 3 người từ momo', SP('ăn nhậu 1tr chia 4 với Tuấn, Nam, Hùng từ momo'), [1000000, 'Ăn nhậu', 'momo', 'Tuấn|Nam|Hùng', 4]);
+eq('chia đều với Nam và Hùng', SP('karaoke 800k chia đều với Nam và Hùng'), [800000, 'Karaoke', null, 'Nam|Hùng', null]);
+eq('chia 3 chưa có tên', SP('lẩu 600k chia 3'), [600000, 'Lẩu', null, '', 3]);
+eq('chia với thằng Boi', SP('cà phê 90k chia với thằng Boi'), [90000, 'Cà phê', null, 'Boi', null]);
+eq('câu không chia', [SP('50k ăn trưa'), SP('chia tiền điện 400k')], [null, null]);
+eq('chia đều tròn nghìn, mình gánh lẻ', splitEqual(1000000, 3), [334000, 333000, 333000]);
+eq('chia đều 4', splitEqual(1000000, 4), [250000, 250000, 250000, 250000]);
+eq('tìm khoản nợ cũ theo tên', [findLentDebt('anh Tuấn', [{ id: 'x', name: 'Tuấn', dir: 'lent' }])?.id, findLentDebt('Tuấn', [{ id: 'y', name: 'Tuấn', dir: 'owe' }])], ['x', null]);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

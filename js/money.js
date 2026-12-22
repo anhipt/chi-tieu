@@ -375,7 +375,7 @@ export function walletFromText(text, wallets) {
 // ---------- Cho mượn, mượn mới bằng câu gõ (bản 2.9) ----------
 // "cho thằng boi mượn 100k tiền điện thoại từ túi thần tài", "Tuấn mượn 200k", "mượn anh Tuấn 500k vào momo".
 // Chỉ dùng khi chưa có khoản nợ trùng tên (khoản đã có thì parseDebt lo).
-function cleanName(s) {
+export function cleanName(s) {
   const n = s.replace(/\s+/g, ' ').trim();
   const parts = n.split(' ');
   const lead = stripVN(parts[0]);
@@ -403,4 +403,49 @@ export function parseNewLoan(text, wallets, { lastWallet, now } = {}) {
   const w = wt ? wt.walletId : ((wallets.find((x) => x.id === lastWallet) || wallets[0] || {}).id);
   if (!w) return null;
   return { dir, name: cleanName(nameRaw), amount: p.amount, walletId: w, date: p.date, note: (p.note || '').trim() };
+}
+
+// ---------- Chia hoá đơn bằng câu gõ (bản 3.1) ----------
+// "ăn nhậu 1tr chia 4 với Tuấn, Nam, Hùng từ momo", "karaoke 800k chia đều với Nam và Hùng".
+// Trả { amount, note, walletId, names, n } (n = tổng số phần nếu câu có nói, kể cả mình) hoặc null.
+export function parseSplit(text, wallets, { now } = {}) {
+  const t0 = String(text || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (stripVN(t0).length !== t0.length) return null;
+  const wt = walletFromText(t0, wallets);
+  const s0 = wt ? wt.text : t0;
+  const s = stripVN(s0);
+  const m = /(^|\s)chia(\s|$)/.exec(s);
+  if (!m) return null;
+  const at = m.index + m[1].length;
+  const head = s0.slice(0, at).trim();
+  let tail = s.slice(at + 4).trim(), tail0 = s0.slice(at + 4).trim();
+  let n = null;
+  const nm = /^(?:deu\s+)?(?:lam\s+|thanh\s+|ra\s+)?(\d{1,2})(?:\s+(?:nguoi|phan|dua|thang))?\b/.exec(tail);
+  if (nm) { n = +nm[1]; tail = tail.slice(nm[0].length).trim(); tail0 = tail0.slice(nm[0].length).trim(); }
+  else { const dm = /^deu\b/.exec(tail); if (dm) { tail = tail.slice(dm[0].length).trim(); tail0 = tail0.slice(dm[0].length).trim(); } }
+  let names = [];
+  const wm = /^(voi|cung|cho)\s+/.exec(tail);
+  if (wm) {
+    const list = tail0.slice(wm[0].length);
+    names = list.split(/\s*(?:,|;|\+|&|\s+va\s+|\s+và\s+|\s+voi\s+|\s+với\s+)\s*/i).map((x) => x.trim()).filter(Boolean)
+      .filter((x) => !/^(minh|tao|toi|em)$/.test(stripVN(x)) && !/\d/.test(x) && stripVN(x).split(' ').length <= 4).map(cleanName);
+  }
+  const p = parseQuick(head, { now }) || {};
+  if (!p.amount) return null;
+  if (!names.length && !n) return null;
+  if (n && n < 2) return null;
+  return { amount: p.amount, note: (p.note || '').trim(), walletId: wt ? wt.walletId : null, names: [...new Set(names)], n, date: p.date };
+}
+/** Chia đều total cho n phần, tròn nghìn; phần đầu (mình, hoặc người đầu tiên) gánh phần lẻ. */
+export function splitEqual(total, n) {
+  if (!n || n < 1) return [];
+  const step = total >= 10000 * n ? 1000 : 1;
+  const share = Math.floor(total / n / step) * step;
+  return [total - share * (n - 1), ...Array(n - 1).fill(share)];
+}
+/** Khoản nợ "người ta nợ mình" đã có, trùng tên (bỏ anh/chị/thằng...). */
+export function findLentDebt(name, debts) {
+  const core = (s) => stripVN(s).replace(/\s+/g, ' ').trim().replace(/^(?:anh|chi|em|co|chu|bac|ong|ba|ban|thim|di|cau|mo|duong|thang|thg|con|be)\s+/, '');
+  const k = core(name);
+  return (debts || []).find((d) => d.dir === 'lent' && core(d.name) === k) || null;
 }

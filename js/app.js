@@ -8,7 +8,7 @@ import { parseQuery, runQuery, isQuestion } from './query.js';
 import { pull as inboxPull, status as inboxStatus, connect as inboxConnect, setInboxUrl, clearInboxUrl } from './inbox.js';
 import { ghPull, ghStatus, ghConnect, ghDisconnect, ghConfig, looksLikeToken, issuesUrl, DEFAULT_REPO_NAME } from './ghinbox.js';
 import { BACKGROUNDS, ACCENTS, DEFAULT_THEME, loadTheme, saveTheme } from './theme.js';
-import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, effectOn, walletFromText, parseNewLoan } from './money.js';
+import { balanceOf, parseTransfer, accrueInterest, recurringDue, firstRecurringMonth, nextRecurringDate, balanceCandidates, addDays, parseBalanceScreen, matchWallet, goalSaved, parseSaving, parseDebt, debtLeft, debtFlow, runningBalances, parseBankNotice, isNotice, effectOn, walletFromText, parseNewLoan, parseSplit, splitEqual, findLentDebt } from './money.js';
 
 // ================= Trạng thái =================
 const S = {
@@ -181,6 +181,7 @@ function txIcon(t) {
 }
 function debtTitle(t) {
   const d = debt(t.debtId), n = d ? d.name : 'khoản nợ đã xoá';
+  if (t.split && t.dir === 'add' && d && d.dir === 'lent') return `${n} nợ phần chia`;
   const more = t.first ? '' : ' thêm';
   if (!d || d.dir === 'owe') return t.dir === 'pay' ? `Trả nợ ${n}` : `Vay${more} ${n}`;
   return t.dir === 'pay' ? `${n} trả nợ` : `Cho ${n} vay${more}`;
@@ -478,7 +479,7 @@ function renderVi(v) {
       <button class="fin-tile" data-fin="no"><div class="ft-top"><span class="ft-ic" style="background:rgba(255,90,90,.16)">🤝</span>${chev}</div><div class="ft-n">Khoản nợ</div><div class="ft-v num ${f.owe ? 'neg' : ''}">${f.owe ? '−' + formatShort(f.owe) : 'Không nợ'}</div><div class="ft-x">${f.lent ? 'Nợ mình ' + formatShort(f.lent) : S.debts.length ? 'Không ai nợ mình' : 'Chưa ghi khoản nào'}</div></button>
       <button class="fin-tile" data-fin="kh"><div class="ft-top"><span class="ft-ic" style="background:rgba(255,176,32,.16)">🎯</span>${m.bTotal ? `<span class="ft-ring">${ring(bPct, 44, 5, bPct > 1 ? 'var(--expense)' : '#ffb020', 'var(--surface-2)', Math.round(bPct * 100) + '%')}</span>` : chev}</div><div class="ft-n">Ngân sách</div><div class="ft-v num">${m.bTotal ? `${formatShort(m.bSpent)} / ${formatShort(m.bTotal)}` : 'Chưa đặt'}</div><div class="ft-x">Định kỳ: ${S.recurring.length} khoản</div></button>
     </div>
-    <div class="fin-btns">${tt ? `<button class="fin-btn pri" data-topup="${tt.id}">${tt.icon} Nạp ${esc(tt.name)}</button>` : '<button class="fin-btn pri" id="w-add-ttt">💰 Thêm Túi Thần Tài</button>'}<button class="fin-btn" id="fin-tr">⇄ Chuyển ví</button></div>`;
+    <div class="fin-btns">${tt ? `<button class="fin-btn pri" data-topup="${tt.id}">${tt.icon} Nạp ${esc(tt.name)}</button>` : '<button class="fin-btn pri" id="w-add-ttt">💰 Thêm Túi Thần Tài</button>'}<button class="fin-btn" id="fin-tr">⇄ Chuyển ví</button><button class="fin-btn wide" data-split>🧾 Chia hoá đơn</button></div>`;
   $('#bal-scan').onclick = startBalanceScan;
   $$('[data-fin]', v).forEach((b) => (b.onclick = () => openFinSheet(b.dataset.fin)));
   bindFin(v);
@@ -507,7 +508,7 @@ function finHtml(kind) {
       : '<div class="card"><div class="empty">Chưa có quỹ nào. Bấm <b>+ Quỹ</b> để mở quỹ, ví dụ IELTS.</div></div>'}
       <p class="note" style="padding:12px 4px 0">Bấm vào quỹ để bỏ thêm hoặc rút ra, chọn ví lấy tiền hoặc ví nhận tiền.</p>`;
   }
-  if (kind === 'no') return debtSection().replace(/^<div class="sh"><span>Khoản nợ<\/span><button class="link" id="d-add">\+ Thêm<\/button><\/div>/, '');
+  if (kind === 'no') return '<button class="split-cta" data-split><span>🧾</span><span class="grow"><b>Chia hoá đơn</b><em>Mình trả trước, mỗi người nợ lại phần của họ</em></span><span class="chev">›</span></button>' + debtSection().replace(/^<div class="sh"><span>Khoản nợ<\/span><button class="link" id="d-add">\+ Thêm<\/button><\/div>/, '');
   return `<div class="sh"><span>Ngân sách ${VN_MONTH(new Date()).toLowerCase()}${S.budgets.length ? ` · <span class="num">${formatShort(S.budgets.reduce((a, b) => a + b.limit, 0))}</span>` : ''}</span><button class="link" id="b-add">+ Thêm</button></div>
     <div class="card">${S.budgets.length ? S.budgets.map((b) => budgetRow(b)).join('') : '<div class="empty">Chưa đặt ngân sách. Ví dụ Ăn uống 3 triệu một tháng.</div>'}</div>
     <div class="sh"><span>Khoản định kỳ hằng tháng</span><button class="link" id="r-add">+ Thêm</button></div>
@@ -515,6 +516,7 @@ function finHtml(kind) {
 }
 /** Gắn nút cho mọi phần của Tài chính có mặt trong el (trang chính hoặc tấm danh sách). */
 function bindFin(el) {
+  $$('[data-split]', el).forEach((b) => (b.onclick = () => openSplitSheet()));
   const on = (sel, fn) => { const b = $(sel, el); if (b) b.onclick = fn; };
   $$('[data-w]', el).forEach((b) => (b.onclick = () => openWalletSheet(wallet(b.dataset.w))));
   on('#w-add', () => openWalletSheet(null));
@@ -567,7 +569,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.0</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.1</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -733,6 +735,9 @@ function updateComposer() {
   const p = composerParsed();
   if (!c.typeManual) c.type = p.type;
   const amt = $('#c-amt');
+  const spl = !c.typeManual && parseSplit(c.text, S.wallets);
+  $('#composer').classList.toggle('asking', !!spl);
+  if (spl) { amt.textContent = 'Chia ' + formatShort(spl.amount); amt.className = 'c-amount has ask'; amt.style.fontSize = ''; $('#c-save').textContent = 'Chia'; $('#c-save').classList.add('ready'); return; }
   const ask = !c.typeManual && isQuestion(c.text);
   $('#composer').classList.toggle('asking', ask);
   $('#c-save').textContent = ask ? 'Xem' : 'Ghi';
@@ -759,6 +764,11 @@ function updateComposer() {
 async function composerSave() {
   const c = S.comp;
   stopDictate();
+  const sp = !c.typeManual && parseSplit(c.text, S.wallets);
+  if (sp) {
+    Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, walletManual: false, date: null, voice: false, type: 'expense', open: false });
+    closeComposer(); openSplitSheet(sp); return;
+  }
   if (!c.typeManual && isQuestion(c.text)) {
     const q = c.text;
     Object.assign(c, { text: '', typeManual: false, catId: null, catManual: false, walletManual: false, date: null, voice: false, type: 'expense', open: false });
@@ -1396,6 +1406,122 @@ async function newDebtFromLoan({ name, dir }) {
   const o = { id: uid(), name, dir, base: 0, createdAt: Date.now() };
   S.debts.push(o); await saveDebts();
   return o;
+}
+// ---------- Chia hoá đơn (bản 3.1) ----------
+function guessCat(note) {
+  const p = note ? parseQuick('1 ' + note, { categories: S.cats, rules: S.rules }) : null;
+  return (p && p.categoryId && cat(p.categoryId)?.type === 'expense') ? p.categoryId : 'an-uong';
+}
+/** Ghi một lần chia: phần mình là khoản chi, phần mỗi người là khoản nợ "người ta nợ mình". Tiền ra khỏi ví đúng bằng tổng. */
+async function saveSplit({ total, note, walletId, catId, date, mine, people, source = 'manual', idBase = null, raw = '' }) {
+  const splitId = idBase || uid();
+  const made = [];
+  if (mine > 0) {
+    const t = { type: 'expense', amount: mine, categoryId: catId, walletId, date, note: note ? `${note} (phần mình)` : 'Phần mình', party: '', source, split: splitId };
+    if (idBase) { t.id = idBase; t.createdAt = Date.now(); t.raw = raw; await db.put('tx', t); S.txs.push(t); } else await saveTx(t);
+    made.push(t);
+  }
+  let i = 0;
+  for (const p of people) {
+    if (!p.amount) continue;
+    let d = findLentDebt(p.name, S.debts);
+    if (!d) d = await newDebtFromLoan({ name: p.name, dir: 'lent' });
+    const t = { type: 'debt', amount: p.amount, walletId, debtId: d.id, dir: 'add', flow: 'out', split: splitId, date, note: note || '', source };
+    if (idBase) { t.id = `${idBase}-p${i}`; t.createdAt = Date.now() + i + 1; await db.put('tx', t); S.txs.push(t); } else await saveTx(t);
+    made.push(t); i++;
+  }
+  sortTx(); S._bal = null;
+  if (walletId) { S.lastWallet = walletId; setMeta('lastWallet', walletId); }
+  return made;
+}
+function openSplitSheet(pre = null) {
+  const st = {
+    total: pre ? pre.amount : 0,
+    note: pre ? pre.note : '',
+    walletId: (pre && pre.walletId) || S.lastWallet || (S.wallets[0] || {}).id,
+    catId: guessCat(pre ? pre.note : ''),
+    mine: true, equal: true,
+    people: [],
+  };
+  const names = pre ? pre.names : [];
+  const count = pre ? Math.max(names.length, (pre.n || 0) - 1, 1) : 1;
+  for (let i = 0; i < count; i++) st.people.push({ name: names[i] || '', amount: 0 });
+  const recalc = () => {
+    if (!st.equal) return;
+    const n = st.people.length + (st.mine ? 1 : 0);
+    const sh = splitEqual(st.total, n);
+    if (st.mine) { st.myShare = sh[0]; st.people.forEach((p, i) => (p.amount = sh[i + 1] || 0)); }
+    else { st.myShare = 0; st.people.forEach((p, i) => (p.amount = sh[i] || 0)); }
+  };
+  const myShareOf = () => st.equal ? st.myShare : (st.mine ? st.total - st.people.reduce((a, p) => a + (p.amount || 0), 0) : 0);
+  const recent = [...new Set(S.debts.filter((d) => d.dir === 'lent').map((d) => d.name))].slice(0, 8);
+  openSheet({
+    title: 'Chia hoá đơn', left: 'Huỷ', right: 'Lưu',
+    body: `<div class="card">
+        <div class="field"><label>Tổng tiền</label>${moneyInput('sp-total', st.total || '')}</div>
+        <div class="field"><label>Nội dung</label><input id="sp-note" value="${esc(st.note)}" placeholder="VD: Ăn nhậu, karaoke" autocomplete="off"></div>
+        <button class="row" id="sp-cat"><div class="r-main"><div class="r-title">Danh mục phần mình</div></div><span class="r-val" id="sp-cat-l"></span><span class="chev">›</span></button></div>
+      <div class="section-h"><span>Mình trả bằng ví</span></div>
+      <div class="card"><div class="wallet-pick" id="sp-w">${S.wallets.map((w) => `<button data-w="${w.id}" class="${w.id === st.walletId ? 'on' : ''}">${w.icon} ${esc(w.name)}</button>`).join('')}</div></div>
+      <div class="section-h"><span>Chia</span></div>
+      <div class="seg sp-seg" id="sp-mode"><button data-m="eq">Chia đều</button><button data-m="own">Tự nhập</button></div>
+      <div class="card" id="sp-people"></div>
+      ${recent.length ? `<div class="sp-recent" id="sp-recent">${recent.map((n) => `<button data-rn="${esc(n)}">+ ${esc(n)}</button>`).join('')}</div>` : ''}
+      <div class="sp-sum" id="sp-sum"></div>
+      <p class="note" style="padding:8px 4px 0">Phần mình tính là khoản chi. Phần mỗi người vào Khoản nợ, mục người ta nợ mình. Khi họ trả, gõ "Tuấn trả 250k vào momo".</p>`,
+    onMount(el, api) {
+      const getTotal = bindMoney(el, 'sp-total');
+      const drawPeople = () => {
+        recalc();
+        const my = myShareOf();
+        $('#sp-people', el).innerHTML = `
+          <div class="sp-row me"><label class="sp-me"><input type="checkbox" id="sp-mine" ${st.mine ? 'checked' : ''}><span>Mình</span></label><span class="sp-amt num ${my < 0 ? 'neg' : ''}">${st.mine ? formatVND(my) : 'không tính'}</span></div>
+          ${st.people.map((p, i) => `<div class="sp-row"><input class="sp-name" data-i="${i}" value="${esc(p.name)}" placeholder="Tên người ${i + 1}" autocomplete="off" autocapitalize="words">
+            ${st.equal ? `<span class="sp-amt num">${formatVND(p.amount || 0)}</span>` : `<input class="sp-amt-in num" data-a="${i}" inputmode="numeric" value="${p.amount ? String(p.amount).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''}" placeholder="0">`}
+            <button class="sp-del" data-del="${i}" aria-label="Bỏ">✕</button></div>`).join('')}
+          <button class="row" id="sp-add"><div class="r-main"><div class="r-title" style="color:var(--accent)">+ Thêm người</div></div></button>`;
+        $('#sp-mine', el).onchange = (e) => { st.mine = e.target.checked; drawPeople(); };
+        $$('[data-rn]', el).forEach((b) => (b.hidden = st.people.some((p) => p.name.trim().toLowerCase() === b.dataset.rn.toLowerCase())));
+        $$('.sp-name', el).forEach((x) => (x.oninput = () => { st.people[+x.dataset.i].name = x.value; $$('[data-rn]', el).forEach((b) => (b.hidden = st.people.some((p) => p.name.trim().toLowerCase() === b.dataset.rn.toLowerCase()))); drawSum(); }));
+        $$('.sp-amt-in', el).forEach((x) => (x.oninput = () => { const n = parseInt(x.value.replace(/\D/g, ''), 10) || 0; x.value = n ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''; st.people[+x.dataset.a].amount = n; const my2 = myShareOf(); const m = $('.sp-row.me .sp-amt', el); m.textContent = st.mine ? formatVND(my2) : 'không tính'; m.classList.toggle('neg', my2 < 0); drawSum(); }));
+        $$('[data-del]', el).forEach((b) => (b.onclick = () => { if (st.people.length <= 1) { st.people[0] = { name: '', amount: 0 }; } else st.people.splice(+b.dataset.del, 1); drawPeople(); }));
+        $('#sp-add', el).onclick = () => { st.people.push({ name: '', amount: 0 }); drawPeople(); const ins = $$('.sp-name', el); ins[ins.length - 1].focus(); };
+        drawSum();
+      };
+      const drawSum = () => {
+        const others = st.people.reduce((a, p) => a + (p.amount || 0), 0);
+        const my = myShareOf();
+        const named = st.people.filter((p) => p.name.trim() && p.amount > 0).length;
+        const bad = !st.equal && (st.mine ? my < 0 : others !== st.total);
+        $('#sp-sum', el).innerHTML = st.total ? `<div class="${bad ? 'neg' : ''}">${bad ? (st.mine ? `Các phần cộng lại vượt tổng ${formatVND(-my)}` : `Các phần cộng lại ${formatVND(others)}, tổng là ${formatVND(st.total)}`)
+          : `Ví ${esc((wallet(st.walletId) || {}).name || '')} trừ ${formatVND(st.total)} · phần mình ${formatVND(st.mine ? my : 0)} · ${named} người nợ mình ${formatVND(others)}`}</div>` : '';
+      };
+      const paintMode = () => $$('#sp-mode button', el).forEach((b) => b.classList.toggle('on', (b.dataset.m === 'eq') === st.equal));
+      $('#sp-total', el).addEventListener('input', () => { st.total = Math.abs(getTotal()); drawPeople(); });
+      $('#sp-note', el).oninput = (e) => { st.note = e.target.value; if (!st.catManual) { st.catId = guessCat(st.note); $('#sp-cat-l', el).textContent = `${cat(st.catId).icon} ${cat(st.catId).name}`; } };
+      $('#sp-cat-l', el).textContent = `${cat(st.catId).icon} ${cat(st.catId).name}`;
+      $('#sp-cat', el).onclick = () => pickCategory('expense', st.catId, (id) => { st.catId = id; st.catManual = true; $('#sp-cat-l', el).textContent = `${cat(id).icon} ${cat(id).name}`; });
+      $$('#sp-w [data-w]', el).forEach((b) => (b.onclick = () => { st.walletId = b.dataset.w; $$('#sp-w button', el).forEach((x) => x.classList.toggle('on', x === b)); drawSum(); }));
+      $$('#sp-mode button', el).forEach((b) => (b.onclick = () => { st.equal = b.dataset.m === 'eq'; paintMode(); drawPeople(); }));
+      $$('[data-rn]', el).forEach((b) => (b.onclick = () => { const empty = st.people.find((p) => !p.name.trim()); if (empty) empty.name = b.dataset.rn; else st.people.push({ name: b.dataset.rn, amount: 0 }); drawPeople(); }));
+      api.st = st;
+      paintMode(); drawPeople();
+      if (!st.total) setTimeout(() => $('#sp-total', el).focus(), 300);
+    },
+    async onRight(api) {
+      recalc();
+      if (!st.total) { toast('Nhập tổng tiền'); return; }
+      const people = st.people.map((p) => ({ name: p.name.trim(), amount: p.amount || 0 })).filter((p) => p.amount > 0);
+      if (!people.length) { toast('Thêm ít nhất một người'); return; }
+      if (people.some((p) => !p.name)) { toast('Nhập tên từng người'); return; }
+      const others = people.reduce((a, p) => a + p.amount, 0);
+      const mine = st.mine ? st.total - others : 0;
+      if (mine < 0 || (!st.mine && others !== st.total)) { toast('Các phần chưa khớp với tổng tiền'); return; }
+      await saveSplit({ total: st.total, note: st.note.trim(), walletId: st.walletId, catId: st.catId, date: toLocalISO(new Date()), mine, people });
+      api.close(); render();
+      toast(`Đã chia ${formatVND(st.total)}: phần mình ${formatVND(mine)}, ${people.length} người nợ mình ${formatVND(others)}`);
+    },
+  });
 }
 function debtToast(t) {
   const d = debt(t.debtId), w = wallet(t.walletId), left = leftOf(d);
@@ -2155,6 +2281,13 @@ async function pullInbox() {
             const t = { id, createdAt: it.created, type: 'debt', amount: dv.amount, walletId: dv.walletId, debtId: dv.debtId, dir: dv.dir, flow: dv.flow,
               date: dv.date && dv.date.slice(0, 10) !== whenT.slice(0, 10) ? dv.date : whenT, note: '', party: '', source: it.source || 'siri', raw: it.text };
             await db.put('tx', t); S.txs.push(t); done.push(it.id); continue;
+          }
+          const spx = parseSplit(it.text, S.wallets, { now: whenT });
+          if (spx && spx.names.length && (!spx.n || spx.n === spx.names.length + 1)) {
+            const shares = splitEqual(spx.amount, spx.names.length + 1);
+            await saveSplit({ total: spx.amount, note: spx.note, walletId: spx.walletId || S.lastWallet, catId: guessCat(spx.note), date: whenT, mine: shares[0],
+              people: spx.names.map((name, i) => ({ name, amount: shares[i + 1] })), source: it.source || 'siri', idBase: id, raw: it.text });
+            done.push(it.id); continue;
           }
           const nl = parseNewLoan(it.text, S.wallets, { lastWallet: S.lastWallet, now: whenT });
           if (nl) {
