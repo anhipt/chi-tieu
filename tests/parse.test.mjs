@@ -360,5 +360,26 @@ eq('ví mới: chuyển zalopay sang vietcombank', (({ from, to }) => [from, to]
 eq('ví mới: ảnh MoMo tìm ví theo tên', matchWallet('Ví MoMo', NW), 'w3');
 eq('thông báo theo tên ví bất kỳ', BN('TB Vietcombank: TK 0071xxx: -150,000VND luc 10:00. SD 2,000,000VND. ND: tien dien'), ['vietcombank', 'out', 150000, 2000000, 'tien dien', '', false]);
 eq('thông báo ví ZaloPay nạp vào ví', BN('TB ZaloPay: Nạp tiền thành công 300.000đ vào ví').slice(0, 3), ['zalopay', 'in', 300000]);
+
+// Bản 3.3: đơn vị tiền kiểu nói (xị, lít = 100k; chai, củ = 1 triệu)
+const QA = (t) => { const q = parseQuick(t, { now: NOW }); return [q.amount, q.note]; };
+eq('2 xị = 200k', QA('nhậu 2 xị'), [200000, 'Nhậu']);
+eq('1 lít = 100k', QA('1 lít tiền điện'), [100000, 'Tiền điện']);
+eq('1 chai = 1 triệu', QA('ăn cưới 1 chai'), [1000000, 'Ăn cưới']);
+eq('nửa chai = 500k', QA('nửa chai sinh nhật Nam'), [500000, 'Sinh nhật Nam']);
+eq('1 chai rưỡi', QA('1 chai rưỡi tiền nhà'), [1500000, 'Tiền nhà']);
+eq('2 lít 5 = 250k', QA('2 lít 5 đổ xăng'), [250000, 'Đổ xăng']);
+eq('2 xị rưỡi', QA('2 xị rưỡi')[0], 250000);
+eq('hai xị bằng chữ', QA('hai xị cà phê'), [200000, 'Cà phê']);
+eq('một chai hai = 1,2 triệu', QA('một chai hai tiền phòng')[0], 1200000);
+eq('nửa củ, 1 củ rưỡi', [QA('nửa củ tiền điện')[0], QA('1 củ rưỡi')[0]], [500000, 1500000]);
+eq('1,5 chai', QA('1,5 chai tiền cọc')[0], 1500000);
+eq('+5 chai là thu', (({ amount, type }) => [amount, type])(parseQuick('+5 chai lương', { now: NOW })), [5000000, 'income']);
+eq('có số tiền thật thì lít là số lượng', QA('đổ 1 lít xăng 25k'), [25000, 'Đổ 1 lít xăng']);
+eq('có số tiền thật thì chai là số lượng', QA('2 chai bia 40k'), [40000, '2 chai bia']);
+eq('chai đi liền tên món, không có tiền', [QA('mua 2 chai bia')[0], QA('1 xị rượu')[0], QA('đổ 2 lít xăng')[0]], [0, 0, 0]);
+eq('3 xị và 2 ly', QA('3 xị 2 ly cà phê'), [300000, '2 ly cà phê']);
+eq('số trước ly không lấn số tiền', QA('2 ly cà phê 50')[0], 50000);
+eq('chia hoá đơn 1 chai', (({ amount, n }) => [amount, n])(parseSplit('ăn nhậu 1 chai chia 4 với Tuấn, Nam, Hùng', NW)), [1000000, 4]);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

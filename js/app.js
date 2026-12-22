@@ -652,7 +652,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.2.1</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.3</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,

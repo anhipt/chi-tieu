@@ -46,6 +46,61 @@ const UNITS_RE = [...UNIT_TR, ...UNIT_K, ...UNIT_D].sort((a, b) => b.length - a.
 const QUICK_AMOUNT = new RegExp(`(^|[^\\p{L}\\d])([+\\-−]?)(\\d+(?:[.,]\\d+)*)\\s*(${UNITS_RE})?(\\d{1,3})?(?![\\p{L}\\d])`, 'giu');
 const DATE_RE = /(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?/;
 
+// ---------- Đơn vị tiền kiểu nói (bản 3.3) ----------
+// "2 xị" = 200.000, "1 lít" = 100.000, "1 chai" = 1.000.000, "nửa chai" = 500.000, "1 chai rưỡi" = 1.500.000,
+// "2 lít 5" = 250.000, "nửa củ" = 500.000. Câu đã có số tiền thật ("đổ 1 lít xăng 25k") hoặc đơn vị đi liền
+// tên món ("2 chai bia", "1 xị rượu") thì xị, lít, chai là số lượng, không đổi thành tiền.
+const SLANG_UNIT = { 'xi': 1e5, 'lit': 1e5, 'chai': 1e6, 'cu': 1e6 };
+const SLANG_DIGIT = { 'mot': 1, 'mo': 1, 'hai': 2, 'ba': 3, 'bon': 4, 'tu': 4, 'nam': 5, 'sau': 6, 'bay': 7, 'tam': 8, 'chin': 9, 'muoi': 10, 'nua': 0.5 };
+const COUNT_NOUN = /^\s*(ly|cai|chai|lon|goi|nguoi|phan|suat|chiec|bat|to|dia|coc|hop|kg|ky|can|lit|xi|thung|ket|bao|tui|qua|con|cuon|quyen|doi|bo)\b/;
+const SLANG_GOODS = /^(xang|dau|nhot|nuoc|sua|bia|ruou|tra|coca|pepsi|sting|redbull|mat ong|gas|nem|vang|soju|nuoc mam|dau an)\b/;
+const SLANG_NUM = '(\\d+(?:[.,]\\d+)?|một|mot|hai|ba|bốn|bon|tư|năm|nam|sáu|sau|bảy|bẩy|bay|tám|tam|chín|chin|mười|muoi|nửa|nua)';
+const SLANG_RE = new RegExp(`(^|[^\\p{L}\\d])${SLANG_NUM}\\s*(xị|xi|lít|lit|chai|củ|cu)(?:\\s+(rưỡi|ruoi|\\d|một|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín))?(?=$|[^\\p{L}\\d])`, 'giu');
+
+function slangNum(w) {
+  const k = stripVN(w);
+  if (k in SLANG_DIGIT) return SLANG_DIGIT[k];
+  const v = parseFloat(w.replace(',', '.'));
+  return Number.isFinite(v) ? v : null;
+}
+
+export function slangMoney(text) {
+  const hits = [];
+  for (const m of text.matchAll(SLANG_RE)) {
+    const [all, pre, num, unit0, extra] = m;
+    const unit = stripVN(unit0);
+    const n = slangNum(num);
+    if (!n) continue;
+    const start = m.index + pre.length;
+    let value = n * SLANG_UNIT[unit];
+    let end = m.index + all.length;
+    if (extra) {
+      const e = stripVN(extra);
+      if (e === 'ruoi') value += SLANG_UNIT[unit] / 2;
+      else {
+        const d = /^\d$/.test(e) ? +e : (e === 'lam' ? 5 : SLANG_DIGIT[e]);
+        const counted = COUNT_NOUN.test(stripVN(text.slice(end)));
+        if (n === 0.5 || !d || d > 9 || counted) { end -= all.length - all.replace(/\s+\S+$/, '').length; }
+        else value += d * SLANG_UNIT[unit] / 10;
+      }
+    }
+    // đơn vị đi liền tên món: là số lượng
+    if (SLANG_GOODS.test(stripVN(text.slice(end)).trim())) continue;
+    if (unit === 'cu' && n !== 0.5 && !extra) continue; // "1 củ" đã có sẵn
+    hits.push({ start, end, value: Math.round(value) });
+  }
+  if (!hits.length) return text;
+  // câu còn số tiền khác (25k, 50, 1tr...) thì xị, lít, chai chỉ là số lượng
+  let rest = text;
+  for (const h of [...hits].reverse()) rest = rest.slice(0, h.start) + ' ' + rest.slice(h.end);
+  QUICK_AMOUNT.lastIndex = 0;
+  const realAmount = [...rest.matchAll(QUICK_AMOUNT)].some((m) => m[4] || m[5] || !COUNT_NOUN.test(stripVN(rest.slice(m.index + m[0].length))));
+  if (realAmount) return text;
+  let out = text;
+  for (const h of [...hits].reverse()) out = out.slice(0, h.start) + `${h.value}đ` + out.slice(h.end);
+  return out;
+}
+
 export function formatVND(n, withSign = false) {
   const s = Math.abs(Math.round(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   return (withSign ? (n < 0 ? '−' : '+') : (n < 0 ? '−' : '')) + s + 'đ';
@@ -138,19 +193,23 @@ export function parseQuick(input, opts = {}) {
   let spokenSign = '';
   const sm = text.match(/^\s*(cộng|thu|trừ|chi)\s+(?=[\d+\-−])/i);
   if (sm) { spokenSign = /^(cộng|thu)$/i.test(sm[1]) ? '+' : '-'; text = text.slice(sm[0].length); }
+  text = slangMoney(text);
   const found = [];
   for (const m of text.matchAll(QUICK_AMOUNT)) {
     const [, pre, sign, num, unit, tail] = m;
     const start = m.index + pre.length;
+    // "2 chai bia", "1 lít xăng": số đứng trước xị, lít, chai là số lượng, không phải tiền
+    if (!unit && !tail && /^\s*(xị|xi|lít|lit|chai)(?![\p{L}\d])/iu.test(text.slice(m.index + m[0].length))) continue;
     let end = m.index + m[0].length, tl = tail || '';
     if (!tl && unit && UNIT_TR.includes(unit.toLowerCase())) {
       const sp = text.slice(end).match(/^\s(\d{1,3})(?![\d\p{L}])/u);
       if (sp) { tl = sp[1]; end += sp[0].length; }
     }
-    found.push({ sign: sign || spokenSign, num, unit: unit || '', tail: tl, start, end, value: moneyFrom(num, unit, tl) });
+    const counted = !unit && !tl && COUNT_NOUN.test(stripVN(text.slice(end)));
+    found.push({ sign: sign || spokenSign, num, unit: unit || '', tail: tl, start, end, counted, value: moneyFrom(num, unit, tl) });
   }
   if (!found.length) return { amount: 0, note: text, type: 'expense', date: toLocalISO(date), categoryId: null };
-  found.sort((a, b) => (b.unit ? 2 : 0) + (digitsOnly(b.num) >= 1000 ? 1 : 0) - ((a.unit ? 2 : 0) + (digitsOnly(a.num) >= 1000 ? 1 : 0)) || a.start - b.start);
+  found.sort((a, b) => (a.counted ? 1 : 0) - (b.counted ? 1 : 0) || (b.unit ? 2 : 0) + (digitsOnly(b.num) >= 1000 ? 1 : 0) - ((a.unit ? 2 : 0) + (digitsOnly(a.num) >= 1000 ? 1 : 0)) || a.start - b.start);
   const tok = found[0];
   let note = (text.slice(0, tok.start) + ' ' + text.slice(tok.end)).replace(/\s+/g, ' ').trim();
   note = note.charAt(0).toUpperCase() + note.slice(1);

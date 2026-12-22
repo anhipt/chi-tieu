@@ -59,8 +59,8 @@ export function parseQuery(text, { cats = [], wallets = [], debts = [], now = ne
   // ---- Số tiền ----
   let min = null, max = null;
   const amt = (s) => (parseQuick(s) || {}).amount || null;
-  if ((m = cut(/\s(tren|hon|lon hon|nhieu hon|tu|>=?)\s?(\d[\d.,]*\s?(?:k|tr|trieu|nghin|ngan|m|d|dong)?)\s/))) min = amt(m[2]);
-  if ((m = cut(/\s(duoi|it hon|nho hon|<=?)\s?(\d[\d.,]*\s?(?:k|tr|trieu|nghin|ngan|m|d|dong)?)\s/))) max = amt(m[2]);
+  if ((m = cut(/\s(tren|hon|lon hon|nhieu hon|tu|>=?)\s?((?:\d[\d.,]*|nua)\s?(?:k|tr|trieu|nghin|ngan|m|d|dong|xi|lit|chai|cu)?(?:\s(?:ruoi|\d)(?=\s))?)\s/))) min = amt(m[2]);
+  if ((m = cut(/\s(duoi|it hon|nho hon|<=?)\s?((?:\d[\d.,]*|nua)\s?(?:k|tr|trieu|nghin|ngan|m|d|dong|xi|lit|chai|cu)?(?:\s(?:ruoi|\d)(?=\s))?)\s/))) max = amt(m[2]);
 
   // ---- Khoản nợ ----
   const HON = '(?:anh|chi|em|co|chu|bac|ong|ba|ban|thim|di|cau|mo|duong|no|thang|con)';
