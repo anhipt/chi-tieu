@@ -381,5 +381,18 @@ eq('chai đi liền tên món, không có tiền', [QA('mua 2 chai bia')[0], QA(
 eq('3 xị và 2 ly', QA('3 xị 2 ly cà phê'), [300000, '2 ly cà phê']);
 eq('số trước ly không lấn số tiền', QA('2 ly cà phê 50')[0], 50000);
 eq('chia hoá đơn 1 chai', (({ amount, n }) => [amount, n])(parseSplit('ăn nhậu 1 chai chia 4 với Tuấn, Nam, Hùng', NW)), [1000000, 4]);
+
+// Bản 3.4: thông báo quảng cáo không ghi vào sổ
+const SK = (t) => { const r = parseBankNotice(t, { now: '2026-12-22T10:00' }); return r.ok ? r.dir + ' ' + r.amount : r.skip; };
+eq('QC giảm khi thanh toán', SK('TB MoMo: Giảm ngay 50.000đ khi thanh toán hoá đơn điện từ 200.000đ. Mở MoMo ngay!'), 'promo');
+eq('QC hoàn tiền tới', SK('TB MoMo: Hoàn tiền tới 100.000đ cho giao dịch đầu tiên tại Circle K'), 'promo');
+eq('QC voucher', SK('TB ZaloPay: Tặng bạn voucher 30.000đ, hạn dùng đến 31/12'), 'promo');
+eq('QC lãi suất ngân hàng', SK('TB Vietcombank: Gửi tiết kiệm online lãi suất hấp dẫn, chỉ từ 1.000.000đ'), 'promo');
+eq('QC vay hạn mức', SK('TB Agribank: Vay tiêu dùng hạn mức tới 50.000.000đ, duyệt nhanh'), 'promo');
+eq('QC mở tài khoản', SK('TB MB: Mở TK số đẹp nhận ngay 50.000đ'), 'promo');
+eq('tin không giống giao dịch', SK('TB MoMo: Hoá đơn điện tháng 12 của bạn là 450.000đ, hạn 25/12'), 'weak');
+eq('giao dịch thật vẫn ghi dù có chữ ưu đãi', SK('TB MoMo: Bạn vừa thanh toán thành công 120.000đ cho Grab. Nhận ưu đãi 10% lần sau'), 'out 120000');
+eq('biến động số dư vẫn ghi', SK('TB Agribank: Biến động số dư TK 5300xxx: -80.000 VND. SD 1.200.000 VND. ND: an sang'), 'out 80000');
+eq('nhận tiền vẫn ghi', SK('TB ZaloPay: Bạn đã nhận 200.000đ từ TRAN B'), 'in 200000');
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

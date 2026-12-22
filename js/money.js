@@ -326,6 +326,10 @@ const EWALLET_RE = /momo|zalo ?pay|shopee ?pay|viettel ?money|vnpay|vi dien tu|\
 const NOTICE_AMT = /([+\-−]\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?:\s*(?:vnd|vnđ|đồng|dong|đ|₫|d)(?![a-zà-ỹ]))/gi;
 const IN_WORDS = /\b(nhan duoc|da nhan|nhan tien|ban nhan|tien vao|ghi co|cong tien|duoc cong|hoan tien|hoan tra|nap tien thanh cong vao vi|nap thanh cong vao vi|tien ve)\b/;
 const OUT_WORDS = /\b(thanh toan|chuyen tien|da chuyen|chuyen den|chuyen cho|chuyen toi|tru tien|bi tru|ghi no|rut tien|tien ra|da mua|mua hang|nap tien dien thoai|tra tien)\b/;
+// Bản 3.4: app ngân hàng, ví gửi nhiều quảng cáo. Chỉ ghi khi thông báo giống biến động số dư thật.
+const PROMO_RE = /uu dai|khuyen mai|\bgiam (gia|ngay|toi|den|them|\d)|voucher|ma giam|coupon|\bdeal\b|flash ?sale|freeship|mien phi|qua tang|tang ngay|\btang\b|trung thuong|co hoi|toi da|len den|chi tu|chi con|cashback|hoan tien (toi|len|den)|nhan ngay|san (sale|ngay|deal)|\d+ ?%|ngay vang|bat ngo|mo ngay|kham pha|dang ky|nhanh tay|dung ngay|thu ngay|xem ngay|chi voi|duy nhat|hap dan|soc|si[eê]u|lai suat|vay (ngay|nhanh|tieu dung)|han muc|bao hiem/;
+const PERSONAL_RE = /(ban|quy khach|qk) (vua|da)\b|bien dong|ghi co|ghi no|\btk \S*\d|tai khoan \S*\d/;
+const STRONG_RE = /bien dong|ghi co|ghi no|\bgd\b|giao dich|(ban|quy khach|qk) (vua|da)\b|\bda (nhan|chuyen|thanh toan|nap|rut|mua|tra)\b|nhan duoc|vua nhan|bi tru|duoc cong|tru tien|cong tien|thanh cong|\btk \S*\d|tai khoan \S*\d/;
 export function isNotice(text) { return NOTICE_TAG.test(String(text || '')); }
 export function parseBankNotice(text, { now } = {}) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -343,6 +347,9 @@ export function parseBankNotice(text, { now } = {}) {
   const bal = nums.find((x) => x.isBal);
   const amt = nums.find((x) => !x.isBal);
   if (!amt) return { app, body, skip: 'noamount', balance: bal ? bal.value : null };
+  const hasSign = !!amt.sign;
+  if (!hasSign && !bal && PROMO_RE.test(n) && !PERSONAL_RE.test(n)) return { app, body, skip: 'promo' };
+  if (!hasSign && !bal && !STRONG_RE.test(n)) return { app, body, skip: 'weak' };
   let dir = amt.sign === '+' ? 'in' : amt.sign === '-' ? 'out' : null;
   const ttt = /tui than tai/.test(n);
   if (!dir && ttt) dir = /\b(rut|chuyen ve vi|ve vi)\b/.test(n) ? 'in' : /\b(nap|gui|bo vao|chuyen vao|tich luy)\b/.test(n) ? 'out' : null;

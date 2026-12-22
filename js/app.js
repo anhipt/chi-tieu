@@ -75,6 +75,7 @@ async function load() {
     await setMeta('ghLegacyRepo', r && S.txs.some((t) => /^siri-gh-\d+$/.test(t.id)) ? r : '');
   }
   S.tbLog = await getMeta('tbLog', []);
+  S.tbIgnored = await getMeta('tbIgnored', []);
   // Bản 2.5: khoản từ Siri không có số tiền trước đây vào sổ thành "Thiếu số tiền". Chuyển sang danh sách câu nói chờ xem, câu nhắc tối thì bỏ.
   if (!(await getMeta('mig25', false))) {
     const bad = S.txs.filter((t) => t.source === 'siri' && !t.amount && t.type !== 'transfer');
@@ -652,7 +653,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.3.1</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.4</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -2251,6 +2252,13 @@ async function handleNotice(it, id) {
   const p = parseBankNotice(it.text, { now: new Date(it.created) });
   const base = { id, at: it.created, app: p.app, text: p.skip === 'otp' ? '' : p.body };
   const name = tbName(p.app);
+  if (!p.ok && ['promo', 'weak', 'noamount'].includes(p.skip)) {
+    // quảng cáo, tin không phải giao dịch: không vào nhật ký chính, chỉ giữ ở mục Đã bỏ qua
+    S.tbIgnored.unshift({ id, at: it.created, app: p.app, text: p.body, why: p.skip });
+    S.tbIgnored = S.tbIgnored.slice(0, 30);
+    S.tbDirty = true;
+    return false;
+  }
   if (!p.ok) {
     tbLog({ ...base, kind: 'skip', msg: p.skip === 'otp' ? 'Thông báo mã OTP, app không giữ chữ' : p.skip === 'noamount' ? 'Không có số tiền, bỏ qua' : 'Có số tiền nhưng không rõ tiền vào hay ra, chưa ghi' });
     return false;
@@ -2334,19 +2342,29 @@ function openNoticeSheet() {
         <li>Mở app <b>Phím tắt</b>, giữ ngón tay trên <b>Ghi chi</b>, chọn <b>Nhân bản</b>. Đổi tên bản mới thành <b>TB</b> và tên ví, vd <b>TB MoMo</b>.</li>
         <li>Xoá tác vụ <b>Đọc chính tả văn bản</b> và <b>Đọc văn bản</b>.</li>
         <li>Thêm khối <b>Khi tôi nhận được thông báo từ</b>, chọn app của ví đó, kéo khối lên trên cùng. Tắt <b>Xác nhận trước khi chạy</b>.</li>
+        <li>Không bắt buộc: trong khối đó có thể thêm bộ lọc theo nội dung thông báo, vd chỉ chạy khi có chữ <b>số dư</b>. Chỉ lọc cho ngân hàng luôn ghi số dư trong thông báo; ví điện tử thường không ghi, lọc sẽ sót khoản.</li>
         <li>Ngay dưới khối đó, thêm tác vụ <b>Văn bản</b>: dán chữ <b>TB tên ví:</b> đã chép ở trên, cách một khoảng, rồi chèn biến <b>Đầu vào phím tắt</b>.</li>
         <li>Ở tác vụ <b>Lấy nội dung của URL</b>, trường <b>title</b>: xoá biến cũ, chọn biến <b>Văn bản</b>.</li>
         <li>Làm lại từ bước 2 cho từng app khác bạn dùng.</li>
       </ol>
       <p class="note">Tên ví sau chữ TB phải giống tên ví trong Chi Tiêu, app mới biết tiền vào ví nào.</p>
       <p class="note">iOS cũ không có khối thông báo trong phím tắt: vào tab <b>Tự động hoá</b> → <b>+</b> → <b>Thông báo</b>, chọn app, tắt Xác nhận trước khi chạy. Thêm tác vụ <b>Văn bản</b> như bước 5, rồi <b>Chạy phím tắt</b> chọn bản nhân bản Ghi chi (đã xoá hai tác vụ đọc, trường title chọn biến <b>Đầu vào phím tắt</b>), đầu vào là biến Văn bản.</p>
-      <p class="note">Chuyển giữa hai ví của bạn (vd ngân hàng sang ví điện tử): hai thông báo cùng số tiền được gộp thành một lần chuyển ví. Đã ghi tay rồi thì thông báo trùng được bỏ qua. Thông báo quảng cáo không có số tiền thì bỏ qua. Thông báo mã OTP thì app không giữ chữ, nhưng chữ vẫn nằm trong kho GitHub riêng của bạn.</p>
+      <p class="note">Chuyển giữa hai ví của bạn (vd ngân hàng sang ví điện tử): hai thông báo cùng số tiền được gộp thành một lần chuyển ví. Đã ghi tay rồi thì thông báo trùng được bỏ qua. Thông báo quảng cáo, khuyến mãi và tin không phải giao dịch thì app tự bỏ qua, không vào sổ. Thông báo mã OTP thì app không giữ chữ, nhưng chữ vẫn nằm trong kho GitHub riêng của bạn.</p>
       <p class="note">iPhone có lúc bỏ sót thông báo khi nhiều cái đến cùng lúc. Thông báo nào có số dư thì app so số dư, lệch là báo ở Tổng quan để đối soát.</p></div>
       <div class="section-h"><span>Thông báo nhận gần đây</span>${S.tbLog.length ? '<button class="link" id="tb-copy">Chép mẫu</button>' : ''}</div>
       <div class="card">${S.tbLog.length ? S.tbLog.map(row).join('') : '<div class="empty">Chưa nhận thông báo nào.</div>'}</div>
-      ${S.tbLog.length ? '<p class="note" style="padding:8px 4px 0">Chép mẫu: chép chữ các thông báo (số tài khoản đã che) để gửi nhờ chỉnh cách đọc.</p>' : ''}`,
+      ${S.tbLog.length ? '<p class="note" style="padding:8px 4px 0">Chép mẫu: chép chữ các thông báo (số tài khoản đã che) để gửi nhờ chỉnh cách đọc.</p>' : ''}
+      ${S.tbIgnored.length ? `<div class="section-h"><span>Đã bỏ qua (${S.tbIgnored.length})</span><button class="link" id="tb-ign">Xem</button></div>
+      <div class="card" id="tb-ign-list" hidden>${S.tbIgnored.map((e) => `<div class="row tb-row"><div class="tx-ic unknown">·</div><div class="r-main"><div class="r-title wrap">${e.why === 'promo' ? 'Quảng cáo, khuyến mãi' : e.why === 'noamount' ? 'Không có số tiền' : 'Không giống giao dịch'}</div><div class="r-sub">${esc(tbName(e.app) || '')} · ${fmtT(e.at)}</div><div class="r-sub tb-raw">${esc(mask(e.text))}</div></div></div>`).join('')}</div>
+      <p class="note" style="padding:8px 4px 0">Thông báo nào thật ra là giao dịch mà bị bỏ qua, bấm Chép mẫu ở mục này gửi để chỉnh.</p>` : ''}`,
     onMount(el) {
       $$('.tb-tags [data-copy]', el).forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Đã chép ' + b.dataset.copy); } catch (e) { toast('Không chép được'); } }));
+      if ($('#tb-ign', el)) $('#tb-ign', el).onclick = async () => {
+        const box = $('#tb-ign-list', el);
+        if (box.hidden) { box.hidden = false; $('#tb-ign', el).textContent = 'Chép mẫu'; return; }
+        const txt = S.tbIgnored.slice(0, 12).map((e) => `[${tbName(e.app)}] ${mask(e.text)}\n→ bỏ qua (${e.why})`).join('\n\n');
+        try { await navigator.clipboard.writeText(txt); toast('Đã chép mẫu thông báo bị bỏ qua'); } catch (e) { toast('Không chép được'); }
+      };
       if ($('#tb-copy', el)) $('#tb-copy', el).onclick = async () => {
         const txt = S.tbLog.filter((e) => e.text).slice(0, 12).map((e) => `[${tbName(e.app)}] ${mask(e.text)}\n→ ${e.msg}`).join('\n\n');
         try { await navigator.clipboard.writeText(txt); toast('Đã chép mẫu thông báo'); } catch (e) { toast('Không chép được'); }
@@ -2364,7 +2382,7 @@ async function pullInbox() {
       const done = [];
       for (const it of items) {
         const id = 'siri-' + it.id;
-        if (isNotice(it.text)) { if (!S.tbLog.some((x) => x.id === id) && !S.txs.some((t) => t.id === id)) { if (await handleNotice(it, id)) tbN++; } done.push(it.id); continue; }
+        if (isNotice(it.text)) { if (!S.tbLog.some((x) => x.id === id) && !S.tbIgnored.some((x) => x.id === id) && !S.txs.some((t) => t.id === id)) { if (await handleNotice(it, id)) tbN++; } done.push(it.id); continue; }
         if (!S.txs.some((t) => t.id === id)) {
           const whenT = toLocalISO(new Date(it.created));
           const dv = parseDebt(it.text, S.debts, S.wallets, { lastWallet: S.lastWallet, now: whenT });
@@ -2425,6 +2443,7 @@ async function pullInbox() {
     try { await inboxPull(save); } catch (e) { /* như trên */ }
     n = S.txs.length - before - tbN;
     if (tbN) await setMeta('tbLog', S.tbLog);
+    if (S.tbDirty) { S.tbDirty = false; await setMeta('tbIgnored', S.tbIgnored); }
     if (n > 0 || pend || tbN) {
       const parts = [];
       if (tbN) parts.push(`${tbN} khoản từ thông báo ngân hàng`);
