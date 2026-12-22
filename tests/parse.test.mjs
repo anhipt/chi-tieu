@@ -400,5 +400,15 @@ const BN2 = (t) => { const r = parseBankNotice(t, { now: '2026-12-23T00:45' }); 
 eq('MoMo nhận chuyển khoản (tiêu đề + nội dung)', BN2('TB MoMo: Nhận tiền chuyển khoản từ TRAN VAN BINH\nSố tiền 18.000 ₫, kèm lời nhắn: "TRAN VAN BINH chuyen tien".'), ['in', 18000, 'TRAN VAN BINH chuyen tien', 'TRAN VAN BINH']);
 eq('Agribank biến động +18,000VND', BN2('TB Agribank: Agribank thông báo\nAgribank: 00:39 23/12/2026 Tài khoản 1234567890123: +18,000VND. Nội dung giao dịch: OL_1111111111_261223_CH_222222222222'), ['in', 18000, '', '']);
 eq('Agribank trừ tiền có nội dung', BN2('TB Agribank: Agribank thông báo\nAgribank: 08:10 23/12/2026 Tài khoản 1234567890123: -250,000VND. Nội dung giao dịch: tien dien thang 12'), ['out', 250000, 'tien dien thang 12', '']);
+
+// Bản 3.4.2: tiền chi từ thông báo
+const OUT = (t) => { const r = parseBankNotice(t, { now: '2026-12-23T08:00' }); return r.ok ? [r.dir, r.amount, r.content || r.party || r.desc] : r.skip; };
+eq('MoMo thanh toán (tiêu đề + nội dung)', OUT('TB MoMo: Thanh toán thành công\nBạn đã thanh toán 35.000 ₫ cho Highlands Coffee'), ['out', 35000, 'Highlands Coffee']);
+eq('MoMo chuyển tiền đi', OUT('TB MoMo: Chuyển tiền thành công\nSố tiền 100.000 ₫ đã được chuyển tới TRAN VAN B, kèm lời nhắn: "tra tien com".'), ['out', 100000, 'tra tien com']);
+eq('MoMo nạp điện thoại lấy mô tả', OUT('TB MoMo: Giao dịch thành công\nSố tiền -50.000 ₫. Nạp tiền điện thoại Viettel 0912xxx'), ['out', 50000, 'Nạp tiền điện thoại Viettel']);
+eq('MoMo hoá đơn điện', OUT('TB MoMo: Thanh toán thành công\nSố tiền 450.000 ₫ thanh toán hoá đơn điện EVN'), ['out', 450000, 'Thanh toán hoá đơn điện EVN']);
+eq('MoMo rút về ngân hàng là tiền ra ở MoMo', OUT('TB MoMo: Rút tiền thành công\nSố tiền 300.000 ₫ về Agribank').slice(0, 2), ['out', 300000]);
+eq('Agribank trừ tiền -250,000VND', OUT('TB Agribank: Agribank thông báo\nAgribank: 08:10 23/12/2026 Tài khoản 1234567890123: -250,000VND. Nội dung giao dịch: thanh toan tien dien'), ['out', 250000, 'thanh toan tien dien']);
+eq('Agribank chỉ có mã giao dịch: không đặt tên rác', parseBankNotice('TB Agribank: Agribank thông báo\nAgribank: 00:39 23/12/2026 Tài khoản 1234567890123: +18,000VND. Nội dung giao dịch: OL_1111111111_261223_CH_222222222222').desc, '');
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

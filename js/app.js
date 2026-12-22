@@ -653,7 +653,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.4.1</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.4.2</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -2295,8 +2295,8 @@ async function handleNotice(it, id) {
   }
   const type = sign > 0 ? 'income' : 'expense';
   const sameP = p.party && p.content && stripVN(p.content).toLowerCase().includes(stripVN(p.party).toLowerCase());
-  const note = (sameP ? p.content : [p.party, p.content].filter(Boolean).join(' · ')) || `${type === 'income' ? 'Tiền vào' : 'Tiền ra'} ${name}`;
-  const key = [p.party, p.content].filter(Boolean).join(' ');
+  const note = (sameP ? p.content : [p.party, p.content].filter(Boolean).join(' · ')) || p.desc || `${type === 'income' ? 'Tiền vào' : 'Tiền ra'} ${name}`;
+  const key = [p.party, p.content].filter(Boolean).join(' ') || p.desc || '';
   const categoryId = (key && (matchRule(p.party, S.rules, type, S.cats) || matchRule(key, S.rules, type, S.cats) || guessCategory(key, type, { categories: S.cats, rules: S.rules }))) || (type === 'income' ? 'thu-khac' : 'khac');
   const t = { id, createdAt: it.created, type, amount: p.amount, categoryId: cat(categoryId) ? categoryId : (type === 'income' ? 'thu-khac' : 'khac'), walletId: wid,
     date: when, note, party: '', source: 'tb', raw: p.body };

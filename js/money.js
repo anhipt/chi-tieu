@@ -368,7 +368,19 @@ export function parseBankNotice(text, { now } = {}) {
   const party = (body.match(new RegExp((dir === 'in' ? '(?:^|\\s)(?:từ|tu)\\s+' : '(?:^|\\s)(?:cho|tới|toi|đến|den)\\s+') + '([^.,:;\\d]{3,40}?)' + END, 'i')) || [])[1] || '';
   const d = body.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/), tm = body.match(/(?:^|[^\d])(\d{1,2})[:h](\d{2})(?::\d{2})?(?!\d)/);
   const date = d ? new Date(+d[3], +d[2] - 1, +d[1], tm ? +tm[1] : 12, tm ? +tm[2] : 0) : (now ? new Date(now) : new Date());
-  return { app, body, ok: true, dir, amount: amt.value, balance: bal ? bal.value : null, content: nd.trim().replace(/[.\s]+$/, ''), party: party.trim(), date, ttt };
+  // Không có nội dung, người nhận: lấy phần mô tả còn lại của thông báo (vd "Nạp tiền điện thoại Viettel") để đặt tên và đoán danh mục
+  let desc = '';
+  if (!nd && !party.trim()) {
+    const appRe = new RegExp(app.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    desc = body.replace(appRe, ' ').replace(/n[ộo]i dung[^.]*|l[ờo]i nh[ắa]n[^.]*/gi, ' ').replace(NOTICE_AMT, ' ').replace(/\d{1,2}[:h]\d{2}(?::\d{2})?/g, ' ').replace(/\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}/g, ' ')
+      .replace(/t[àa]i kho[ảa]n\s*\S*\d\S*/gi, ' ').replace(/\b\d{6,}\S*|\b\d{3,}x+\S*/gi, ' ')
+      .replace(/(thanh to[áa]n|giao d[ịi]ch|chuy[ểe]n ti[ềe]n|n[ạa]p ti[ềe]n|r[úu]t ti[ềe]n)\s+th[àa]nh c[ôo]ng/gi, ' ')
+      .replace(/s[ốo] ti[ềe]n|b[ạa]n (đã|vừa)|qu[ýy] kh[áa]ch|th[ôo]ng b[áa]o|^\s*[^\s:]+:/gi, ' ')
+      .replace(/[\s.,:;\-–]+/g, ' ').trim();
+    if (desc.length > 60) desc = desc.slice(0, 60).replace(/\s+\S*$/, '');
+    desc = desc.charAt(0).toUpperCase() + desc.slice(1);
+  }
+  return { app, body, ok: true, dir, amount: amt.value, balance: bal ? bal.value : null, content: nd, party: party.trim(), desc, date, ttt };
 }
 
 // ---------- Ví nhắc trong câu chi, thu (bản 2.8) ----------
