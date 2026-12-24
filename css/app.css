@@ -506,3 +506,8 @@ textarea.paste { width: 100%; min-height: 180px; border-radius: 14px; border: 0;
 .ws-row input { flex: none; width: 130px; border: 0; border-radius: 10px; padding: 9px 10px; background: var(--surface-2); color: var(--text); font-size: 16px; text-align: right; }
 .tb-tags { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 8px; }
 .tb-tags button { color: var(--accent); }
+
+/* Khoản nợ: số còn nợ chỉ đọc, sửa riêng (bản 3.4.3) */
+.d-left-v{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0 2px}
+.d-left-v b{font-size:24px;font-weight:700}
+.d-left-v .link{font-size:14px}

@@ -410,5 +410,13 @@ eq('MoMo hoá đơn điện', OUT('TB MoMo: Thanh toán thành công\nSố tiề
 eq('MoMo rút về ngân hàng là tiền ra ở MoMo', OUT('TB MoMo: Rút tiền thành công\nSố tiền 300.000 ₫ về Agribank').slice(0, 2), ['out', 300000]);
 eq('Agribank trừ tiền -250,000VND', OUT('TB Agribank: Agribank thông báo\nAgribank: 08:10 23/12/2026 Tài khoản 1234567890123: -250,000VND. Nội dung giao dịch: thanh toan tien dien'), ['out', 250000, 'thanh toan tien dien']);
 eq('Agribank chỉ có mã giao dịch: không đặt tên rác', parseBankNotice('TB Agribank: Agribank thông báo\nAgribank: 00:39 23/12/2026 Tài khoản 1234567890123: +18,000VND. Nội dung giao dịch: OL_1111111111_261223_CH_222222222222').desc, '');
+
+// Bản 3.4.3: trả nợ từng phần
+const DB1 = [{ id: 'd1', name: 'Anh Tuấn', dir: 'owe', base: 3000000 }];
+const DW = [{ id: 'tien-mat', name: 'Tiền mặt' }, { id: 'momo', name: 'MoMo' }];
+eq('trả một phần thì còn nợ giảm', debtLeft(DB1[0], [{ type: 'debt', debtId: 'd1', dir: 'pay', amount: 500000 }]), 2500000);
+eq('trả hai lần', debtLeft(DB1[0], [{ type: 'debt', debtId: 'd1', dir: 'pay', amount: 500000 }, { type: 'debt', debtId: 'd1', dir: 'pay', amount: 1000000 }]), 1500000);
+eq('trả nợ không nói tên, chỉ một khoản nợ', (({ debtId, amount, dir }) => [debtId, amount, dir])(parseDebt('trả nợ 500k từ momo', DB1, DW, { lastWallet: 'tien-mat', openIds: new Set(['d1']) })), ['d1', 500000, 'pay']);
+eq('trả nợ không tên, hai khoản: không đoán', parseDebt('trả nợ 500k', [...DB1, { id: 'd2', name: 'Chị Lan', dir: 'owe', base: 1000000 }], DW, { openIds: new Set(['d1', 'd2']) }), null);
 console.log(`\n${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

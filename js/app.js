@@ -653,7 +653,7 @@ function renderThem(v) {
     <div class="hdr"><div class="hello"><span>Cài đặt</span><b>Tiện ích</b></div><button class="avatar" id="btn-name">${esc(initial())}</button></div>
     <div class="tiles">${tiles.map(([k, ic, n, s, bg]) => `<button class="tile tool" data-tool="${k}"><span class="tool-ic" style="background:${bg}">${ic}</span><div class="tile-n">${esc(n)}</div><div class="tile-v">${esc(s)}</div></button>`).join('')}</div>
     <button class="danger" id="wipe">Xoá toàn bộ dữ liệu</button>
-    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.4.2</p>`;
+    <p class="note" style="text-align:center;padding-top:14px">Chi Tiêu · bản 3.4.3</p>`;
   $('#btn-name').onclick = openNameSheet;
   const tools = {
     name: openNameSheet,
@@ -801,7 +801,7 @@ function renderComposer() {
 
 function composerParsed() {
   const c = S.comp;
-  const db0 = c.typeManual ? null : parseDebt(c.text, S.debts, S.wallets, { lastWallet: c.walletId });
+  const db0 = c.typeManual ? null : parseDebt(c.text, S.debts, S.wallets, { lastWallet: c.walletId, openIds: new Set(S.debts.filter((d) => leftOf(d) > 0).map((d) => d.id)) });
   if (db0) return { type: 'debt', amount: db0.amount, walletId: db0.walletId, debtId: db0.debtId, dir: db0.dir, flow: db0.flow, categoryId: null, note: '', date: c.date || db0.date };
   const nl = c.typeManual ? null : parseNewLoan(c.text, S.wallets, { lastWallet: c.walletId });
   if (nl) return { type: 'debt', amount: nl.amount, walletId: c.walletManual ? c.walletId : nl.walletId, debtId: null, newDebt: { name: nl.name, dir: nl.dir }, dir: 'add', flow: debtFlow(nl.dir, 'add'), categoryId: null, note: nl.note, date: c.date || nl.date };
@@ -1649,7 +1649,10 @@ function openDebtSheet(d) {
     body: `${isNew ? `<div class="seg" style="display:flex;margin:0 auto 12px;width:max-content" id="d-seg"><button data-dir="owe">Mình nợ</button><button data-dir="lent">Người ta nợ mình</button></div>` : ''}
       <div class="card">
       <div class="field"><label id="d-name-l">${dir === 'owe' ? 'Nợ ai' : 'Ai nợ'}</label><input id="d-name" value="${esc(d ? d.name : '')}" placeholder="VD: Anh Tuấn, Thẻ tín dụng" autocomplete="off"></div>
-      <div class="field"><label id="d-left-l">${isNew ? 'Số tiền' : 'Còn nợ'}</label>${moneyInput('d-left', d ? leftOf(d) : '')}</div></div>
+      ${isNew ? `<div class="field"><label id="d-left-l">Số tiền</label>${moneyInput('d-left', '')}</div>` : `
+      <div class="field"><label>Còn nợ</label><div class="d-left-v"><b class="num ${d.dir === 'owe' ? 'neg' : 'pos'}">${formatVND(leftOf(d))}</b><button class="link" id="d-fix">Sửa số nợ</button></div></div>
+      <div class="field" id="d-fix-f" hidden><label>Số nợ đúng</label>${moneyInput('d-left', leftOf(d))}</div>`}</div>
+      ${isNew ? '' : '<p class="note" id="d-fix-n" hidden style="padding:8px 4px 0">Chỉ sửa lại số nợ cho đúng, không trừ hay cộng ví. Trả một phần thì dùng ô Số tiền và nút bên dưới.</p>'}
       ${isNew ? `<div class="section-h"><span>Khoản này</span></div>
       <div class="card" id="d-kind"><button class="row" data-k="old"><div class="r-main"><div class="r-title">Nợ có từ trước</div><div class="r-sub">Chỉ ghi số nợ, không trừ hay cộng ví nào</div></div><span class="pos" data-ck="old">✓</span></button>
         <button class="row" data-k="new"><div class="r-main"><div class="r-title" id="d-new-t"></div><div class="r-sub" id="d-new-s"></div></div><span class="pos" data-ck="new">✓</span></button></div>
@@ -1684,6 +1687,8 @@ function openDebtSheet(d) {
       }
       bindTxRows(el);
       const mv = bindMoney(el, 'd-move');
+      api.mv = mv; api.fixing = false;
+      $('#d-fix', el).onclick = () => { api.fixing = true; $('#d-fix-f', el).hidden = false; $('#d-fix-n', el).hidden = false; $('#d-fix', el).hidden = true; setTimeout(() => $('#d-left', el).focus(), 50); };
       $$('#d-w [data-w]', el).forEach((b) => (b.onclick = () => { walletId = b.dataset.w; $$('#d-w button', el).forEach((x) => x.classList.toggle('on', x === b)); }));
       const move = async (txDir) => {
         const n = Math.abs(mv()); if (!n) { toast('Nhập số tiền'); return; }
@@ -1692,6 +1697,7 @@ function openDebtSheet(d) {
         S.lastWallet = walletId; setMeta('lastWallet', walletId);
         api.close(); render(); toast(debtToast(t));
       };
+      api.move = move;
       $('#d-pay', el).onclick = () => move('pay'); $('#d-more', el).onclick = () => move('add');
       $('#d-del', el).onclick = async () => {
         if (!window.confirm(hist.length ? 'Xoá khoản nợ này? Các lần trả đã ghi vẫn giữ trong sổ để số dư ví không đổi.' : 'Xoá khoản nợ này?')) return;
@@ -1700,6 +1706,11 @@ function openDebtSheet(d) {
     },
     async onRight(api) {
       const name = $('#d-name', api.el).value.trim(); if (!name) { toast('Nhập tên người hoặc khoản nợ'); return; }
+      // Đã nhập số tiền trả mà bấm Lưu: hiểu là trả nợ (thu nợ) phần đó, trừ hoặc cộng ví đã chọn
+      if (!isNew && api.mv && api.mv() && !api.fixing) {
+        if (name !== d.name) { d.name = name; await saveDebts(); }
+        await api.move('pay'); return;
+      }
       const left = Math.abs(api.left());
       if (isNew && !left) { toast('Nhập số còn nợ'); return; }
       const o = d ? { ...d } : { id: uid(), dir, createdAt: Date.now() };
@@ -2386,7 +2397,7 @@ async function pullInbox() {
         if (isNotice(it.text)) { if (!S.tbLog.some((x) => x.id === id) && !S.tbIgnored.some((x) => x.id === id) && !S.txs.some((t) => t.id === id)) { if (await handleNotice(it, id)) tbN++; } done.push(it.id); continue; }
         if (!S.txs.some((t) => t.id === id)) {
           const whenT = toLocalISO(new Date(it.created));
-          const dv = parseDebt(it.text, S.debts, S.wallets, { lastWallet: S.lastWallet, now: whenT });
+          const dv = parseDebt(it.text, S.debts, S.wallets, { lastWallet: S.lastWallet, now: whenT, openIds: new Set(S.debts.filter((d) => leftOf(d) > 0).map((d) => d.id)) });
           if (dv && !(dv.dir === 'pay' && dv.amount > leftOf(debt(dv.debtId)))) {
             const t = { id, createdAt: it.created, type: 'debt', amount: dv.amount, walletId: dv.walletId, debtId: dv.debtId, dir: dv.dir, flow: dv.flow,
               date: dv.date && dv.date.slice(0, 10) !== whenT.slice(0, 10) ? dv.date : whenT, note: '', party: '', source: it.source || 'siri', raw: it.text };

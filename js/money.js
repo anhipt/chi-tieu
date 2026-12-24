@@ -271,7 +271,7 @@ export function debtLeft(d, txs) {
 }
 const HONORIFIC = '(?:anh|chi|em|co|chu|bac|ong|ba|ban|thim|di|cau|mo|duong|no)';
 /** "trả nợ anh Tuấn 500k từ momo", "Tuấn trả 300k vào agribank", "vay thêm Tuấn 1tr". Chỉ nhận khoản nợ đã có. */
-export function parseDebt(text, debts, wallets, { lastWallet, now } = {}) {
+export function parseDebt(text, debts, wallets, { lastWallet, now, openIds } = {}) {
   const t = norm(text);
   if (!debts || !debts.length) return null;
   const verb = (t.match(/(^|[^a-z0-9])(tra|thu|doi|vay|muon)($|[^a-z0-9])/) || [])[2];
@@ -284,8 +284,14 @@ export function parseDebt(text, debts, wallets, { lastWallet, now } = {}) {
     const m = re.exec(t);
     if (m && core.length > coreLen) { debt = d; dAt = m.index + m[1].length; dLen = m[2].length; coreLen = core.length; }
   }
+  // "trả nợ 500k" không nói tên: chỉ có một khoản mình nợ còn mở thì trả vào khoản đó (thu nợ tương tự)
+  if (!debt && openIds && /^\s*(tra no|tra tien no|thu no|doi no)\b/.test(t)) {
+    const want = /^\s*(thu|doi)/.test(t) ? 'lent' : 'owe';
+    const open = debts.filter((d) => d.dir === want && openIds.has(d.id));
+    if (open.length === 1) debt = open[0];
+  }
   if (!debt) return null;
-  const rest = t.slice(0, dAt) + ' '.repeat(dLen) + t.slice(dAt + dLen);
+  const rest = dAt < 0 ? t : t.slice(0, dAt) + ' '.repeat(dLen) + t.slice(dAt + dLen);
   const hit = findWallets(rest, wallets)[0];
   const w = hit ? hit.w : wallets.find((x) => x.id === lastWallet) || wallets[0];
   // Bỏ tên người và tên ví trước khi đọc số tiền, để số trong tên không bị đọc nhầm
